@@ -136,9 +136,6 @@ module top(input wire        clk16,
                     MASTER_WAIT}
        bus_fsm_state;
 
-  wire ds_n_sync;
-  sync ds_sync_gen(.clk, .d(lds_n & uds_n), .q(ds_n_sync));
-
   wire dtack_n_sync;
   sync dtack_sync_gen(.clk, .d(dtack_n), .q(dtack_n_sync));
 
@@ -185,7 +182,7 @@ module top(input wire        clk16,
         end
         SLAVE_WRITE: begin
           // wait for byte strobe
-          if(!ds_n_sync) begin
+          if(!lds_n | !uds_n) begin
             // register write
             case(addr_in[2:1])
               2'h0: addr_out_reg[23:16] <= data_in[7:0];  // addr hi
