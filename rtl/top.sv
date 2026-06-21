@@ -136,9 +136,6 @@ module top(input wire        clk16,
                     MASTER_WAIT}
        bus_fsm_state;
 
-  wire as_n_sync;
-  sync as_sync_gen(.clk, .d(as_n), .q(as_n_sync));
-
   wire ds_n_sync;
   sync ds_sync_gen(.clk, .d(lds_n & uds_n), .q(ds_n_sync));
 
@@ -171,7 +168,7 @@ module top(input wire        clk16,
         IDLE: begin
           // disable the data bus drivers by default
           xltr_oe_n <= 1'b1;
-          if(cardsel & !as_n_sync) begin
+          if(cardsel & !as_n) begin
             // activate the data bus drivers early
             xltr_oe_n <= 1'b0;
             // TODO: do we need to synchronize RW?
@@ -202,7 +199,7 @@ module top(input wire        clk16,
         SLAVE_WAIT: begin
           dtack_drv_n <= 1'b0;
           // wait for AS deassertion
-          if(as_n_sync) begin
+          if(as_n) begin
             // now we can deassert DTACK and end the bus cycle
             dtack_drv_n <= 1'b1;
             xltr_oe_n   <= 1'b1;
@@ -214,7 +211,7 @@ module top(input wire        clk16,
         MASTER_GRANT_WAIT0: begin
           br_n     <= 1'b0;
           // TODO: we don't have BGACK as an input. YOLO
-          if(!bg_n_sync & as_n_sync & dtack_n_sync) begin
+          if(!bg_n_sync & as_n & dtack_n_sync) begin
             // acknowledge the bus grant, we now control the bus
             card_is_master <= 1'b1;
             bgack_n        <= 1'b0;
