@@ -1,10 +1,10 @@
 `default_nettype none
 
-module fifo #(parameter LOGDEPTH=3, WIDTH=8) 
+module fifo #(parameter LOGDEPTH=3, WIDTH=8)
   (input wire clk,
    input wire rst_n,
    input wire re,
-   input wire we
+   input wire we,
    input wire [WIDTH-1:0] d,
    output logic [WIDTH-1:0] q,
    output logic full,
@@ -25,8 +25,6 @@ module fifo #(parameter LOGDEPTH=3, WIDTH=8)
   assign full = match & (rd_msb ^ wr_msb);
   assign empty = match & ~(rd_msb ^ wr_msb);
 
-  assign q = data[rd_idx];
-
   always @(posedge clk) begin
     if(rst_n) begin
       rd_handle <= '0;
@@ -34,10 +32,11 @@ module fifo #(parameter LOGDEPTH=3, WIDTH=8)
     end else begin
       // guard against over/underflow
       if(we && !full) begin
-        data[rd_idx] <= d;
+        data[wr_idx] <= d;
         wr_handle <= wr_handle + (LOGDEPTH)'1;
       end
       if(re && !empty) begin
+        q <= data[rd_idx];
         rd_handle <= rd_handle + (LOGDEPTH)'1;
       end
     end

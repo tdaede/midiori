@@ -67,8 +67,8 @@ set_io fc[0] 95
 set_io fc[1] 96
 set_io fc[2] 97
 set_io expcl_n 98
-# set_io smute 73
-# set_io lrck 74
-# set_io sdti 75
-# set_io bick 76
+set_io smute 73
+set_io lrck 74
+set_io sdti 75
+set_io bick 76
 # (add_constraints placeholder)

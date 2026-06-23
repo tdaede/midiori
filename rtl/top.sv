@@ -1,7 +1,6 @@
 `default_nettype none
 
-module top(input wire         clk16,
-           input wire         clk24,
+module top(input wire         clk24,
            input wire         clk10,
            inout wire [23:1]  ab,
            inout wire [15:0]  db,
@@ -49,6 +48,9 @@ module top(input wire         clk16,
   logic biu_addr_vld;
   logic cmd_done;
 
+  logic [15:0] data_out_reg;
+  assign data_out_reg = {15'd0, cmd_done};
+
   // TODO: move bus state machine into BIU module
   // TODO: add reset synchronizers
   sample_fetch #(.LOGDEPTH(4))
@@ -64,10 +66,11 @@ module top(input wire         clk16,
                .audio_r,
                .biu_fetch_addr,
                .biu_addr_vld,
+               .biu_ack,
                .cmd_done);
 
   i2s_tx i2s_tx(.clk24,
-                .rst_n,
+                .rst_n(exreset_n),
                 .in_l(audio_l),
                 .in_r(audio_r),
                 .smute,
@@ -125,8 +128,6 @@ module top(input wire         clk16,
   // ensure we can't accidentally select ourselves via a wayward DMA
   wire cardsel = !card_is_master && addr_in[23:4] == BASE_ADDRESS[23:4];
 
-  logic [23:1] addr_out_reg;
-
   // Iverilog can't do bit select in always_comb
   wire reg_read_sel = addr_in[2];
 
@@ -142,7 +143,7 @@ module top(input wire         clk16,
                     MASTER_ADDRESS_WAIT,
                     MASTER_ADDRESS,
                     MASTER_DATA,
-                    MASTER_WAIT}
+                    MASTER_DONE}
        bus_fsm_state;
 
   wire dtack_n_sync;
@@ -155,7 +156,7 @@ module top(input wire         clk16,
   logic [1:0] command;
   assign cmd_vld = command[0];
 
-  assign addr_out = addr_out_reg;
+  assign addr_out = cmd_addr;
 
   always_ff @(posedge clk) begin
     if(!exreset_n) begin
@@ -240,13 +241,7 @@ module top(input wire         clk16,
           if(bg_n_sync) begin
             // deassert the bus request and hold acknowledge until done
             xltr_oe_n     <= 1'b0;
-            // HACK
-            //as_drv_n      <= 1'b0;
-            // HACK
             bus_fsm_state <= MASTER_ADDRESS_WAIT;
-            // TODO: drive later for write
-            //lds_drv_n     <= 1'b0;
-            //uds_drv_n     <= 1'b0;
           end
         end
         MASTER_ADDRESS_WAIT: begin
@@ -264,22 +259,25 @@ module top(input wire         clk16,
           // wait for the slave to ACK the transfer
           // once that's happened, give up the bus
           if(!dtack_n_sync) begin
+            // latch the return data
+            biu_data <= data_in;
+            biu_data_vld <= 1'b1;
+            // end the read cycle
             as_drv_n       <= 1'b1;
             lds_drv_n      <= 1'b1;
             uds_drv_n      <= 1'b1;
-            biu_data_vld   <= 1'b1;
             if(biu_addr_vld) begin
               bus_fsm_state <= MASTER_ADDRESS;
             end else begin
               // bus mastering complete
               xltr_oe_n      <= 1'b1;
               card_is_master <= 1'b0;
-              bus_fsm_state  <= MASTER_WAIT;
+              bus_fsm_state  <= MASTER_DONE;
             end
           end
         end
-        MASTER_WAIT: begin
-          biu_data_vld   <= 1'b0;
+        MASTER_DONE: begin
+          biu_data_vld   <= 1'b0; // valid pulse must be cleared
           bgack_n <= 1'b1;
           command <= '0;
           // wait for transaction to finish
@@ -289,7 +287,6 @@ module top(input wire         clk16,
       endcase
     end
   end
-
 endmodule
 
 `default_nettype wire
