@@ -1,13 +1,21 @@
 `default_nettype none
 
+// TODO: should not need reset but simulation workarounds not happy
 module toggle_sync(input wire clksrc,
-                  input wire clkdst,
-                  input wire d,
-                  output logic q);
-  logic a = 0; // simulation-only reset, not needed for synthesis
+                   input wire clkdst,
+                   input wire rst_n,
+                   input wire d,
+                   output logic q);
+  logic a;
   logic b, c;
 
-  always @(posedge clksrc) a <= a ^ d;
+  always @(posedge clksrc) begin
+    if(!rst_n) begin
+      a <= '0;
+    end else begin
+      a <= a ^ d;
+    end
+  end
   sync #(.N(2)) sync(.clk(clkdst), .d(a), .q(b));
   always@(posedge clkdst) c <= b;
   assign q = b ^ c;

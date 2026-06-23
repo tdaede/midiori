@@ -31,7 +31,7 @@ set_io lds_drv_n 120
 set_io uds_n 141
 set_io uds_drv_n 119
 set_io rw 139
-set_io rw_drv 118
+set_io rw_drv_n 118
 set_io dtack_n 137
 set_io dtack_drv_n 117
 set_io db[0] 45

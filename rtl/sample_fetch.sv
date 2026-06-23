@@ -37,12 +37,29 @@ module sample_fetch
   // syncronize the sample enable pulse
   toggle_sync timer_sync(.clksrc(clk24),
                          .clkdst(clk10),
+                         .rst_n(rst_n),
                          .d(sam_en24),
                          .q(sam_en10));
 
+
+  // TODO: hack, FIFO should use a watermark
+  logic [LOGDEPTH-1:0] credits;
+  always @(posedge clk10) begin
+    if(!rst_n) begin
+      credits <= 2**(LOGDEPTH-1);
+    end else begin
+      if(biu_ack && !sam_en10) begin
+        credits <= credits - LOGDEPTH'(1);
+      end else if(!biu_ack && sam_en10) begin
+        credits <= credits + LOGDEPTH'(1);
+      end
+    end
+  end
+  
+
   // when the count reaches 0, the command is done
   assign cmd_done = !fetch_len;
-  assign biu_addr_vld = !cmd_done;
+  assign biu_addr_vld = !cmd_done && credits;
 
   wire fifo_full, fifo_empty;
   wire [15:0] fifo_q;

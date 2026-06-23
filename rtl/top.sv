@@ -1,6 +1,7 @@
 `default_nettype none
 
 module top(input wire         clk24,
+           input wire         clk16,
            input wire         clk10,
            inout wire [23:1]  ab,
            inout wire [15:0]  db,
@@ -11,7 +12,7 @@ module top(input wire         clk24,
            input wire         uds_n,
            output logic       uds_drv_n,
            input wire         rw,
-           output logic       rw_drv,
+           output logic       rw_drv_n,
            input wire         dtack_n,
            output logic       dtack_drv_n,
            input wire         iddir,
@@ -97,7 +98,7 @@ module top(input wire         clk24,
   assign addr_dir  = addr_dir_in | !exreset_n;
 
   // we never write
-  assign rw_drv = 1'b1;
+  assign rw_drv_n = 1'b1;
 
   // TODO: Mach-2p leaves this unconnected, which means it's pulled high
   assign exown_drv_n = 1'b1;
@@ -156,8 +157,6 @@ module top(input wire         clk24,
   logic [1:0] command;
   assign cmd_vld = command[0];
 
-  assign addr_out = cmd_addr;
-
   always_ff @(posedge clk) begin
     if(!exreset_n) begin
       command        <= '0;
@@ -194,7 +193,6 @@ module top(input wire         clk24,
           end else if(biu_addr_vld) begin
             // sample fetch unit wants to read
             bus_fsm_state <= MASTER_GRANT_WAIT0;
-            biu_ack <= 1'b1;
           end
         end
         SLAVE_READ: begin
@@ -224,8 +222,6 @@ module top(input wire         clk24,
           end
         end
         MASTER_GRANT_WAIT0: begin
-          // only want the fetch ack to be active for a single cycle
-          biu_ack <= 1'b0;
           br_n     <= 1'b0;
           // TODO: we don't have BGACK as an input. YOLO
           if(!bg_n_sync & as_n & dtack_n_sync) begin
@@ -245,12 +241,14 @@ module top(input wire         clk24,
           end
         end
         MASTER_ADDRESS_WAIT: begin
-          // this is just here to give the level translators time to start up
+          biu_ack <= 1'b1;
+          addr_out <= biu_fetch_addr;
+          biu_data_vld <= 1'b0; // clear previous valid pulse
           bus_fsm_state <= MASTER_ADDRESS;
         end
         MASTER_ADDRESS: begin
+          biu_ack <= 1'b0;
           bus_fsm_state <= MASTER_DATA;
-          biu_data_vld <= 1'b0; // clear previous valid pulse
           as_drv_n <= 1'b0;
           lds_drv_n <= 1'b0;
           uds_drv_n <= 1'b0;
@@ -267,7 +265,7 @@ module top(input wire         clk24,
             lds_drv_n      <= 1'b1;
             uds_drv_n      <= 1'b1;
             if(biu_addr_vld) begin
-              bus_fsm_state <= MASTER_ADDRESS;
+              bus_fsm_state <= MASTER_ADDRESS_WAIT;
             end else begin
               // bus mastering complete
               xltr_oe_n      <= 1'b1;

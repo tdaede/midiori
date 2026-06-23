@@ -11,7 +11,7 @@ module sample_timer
   // up counter instead of down count means instant response if period changes
   // mid cycle
   assign pulse = count >= period;
-  always @(posedge rst_n) begin
+  always @(posedge clk) begin
     if(!rst_n) begin
       count <= '0;
     end else if(en) begin

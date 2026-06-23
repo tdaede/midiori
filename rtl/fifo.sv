@@ -26,18 +26,18 @@ module fifo #(parameter LOGDEPTH=3, WIDTH=8)
   assign empty = match & ~(rd_msb ^ wr_msb);
 
   always @(posedge clk) begin
-    if(rst_n) begin
+    if(!rst_n) begin
       rd_handle <= '0;
       wr_handle <= '0;
     end else begin
       // guard against over/underflow
       if(we && !full) begin
         data[wr_idx] <= d;
-        wr_handle <= wr_handle + (LOGDEPTH)'1;
+        wr_handle <= wr_handle + LOGDEPTH'(1);
       end
       if(re && !empty) begin
         q <= data[rd_idx];
-        rd_handle <= rd_handle + (LOGDEPTH)'1;
+        rd_handle <= rd_handle + LOGDEPTH'(1);
       end
     end
   end
