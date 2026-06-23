@@ -19,41 +19,60 @@ module sample_fetch
 
   // current command state
   logic [23:1] fetch_addr;
-  logic [15:0] len_remaining;
+  logic [15:0] fetch_len;
+
+  assign biu_fetch_addr = fetch_addr;
+
+  // TODO: move to ports
+  localparam bit [15:0] RATE_16KHZ = 24576000/16000;
+  wire sam_en10, sam_en24;
+
+  // sample update rate
+  sample_timer #(.WIDTH(16))
+  sample_timer(.clk(clk24),
+               .rst_n(rst_n),
+               .en(1'b1), // TODO: maybe stop fetching on empty? IDK
+               .period(RATE_16KHZ),
+               .pulse(sam_en24));
+  // syncronize the sample enable pulse
+  toggle_sync timer_sync(.clksrc(clk24),
+                         .clkdst(clk10),
+                         .d(sam_en24),
+                         .q(sam_en10));
 
   // when the count reaches 0, the command is done
-  assign cmd_done == !len_remaining;
+  assign cmd_done = !fetch_len;
   assign biu_addr_vld = !cmd_done;
 
   wire fifo_full, fifo_empty;
   wire [15:0] fifo_q;
   // TODO: current CDC is goofy (though safe)
   // the FIFO is fully synchronous and we just CDC the req/ack signals
+  // Given the slow rate at which samples are drained from the FIFO and lack
+  // of cycle-level latency requirements, this may actually end up preferrable
+  // to using a real async FIFO. Keeping all the counters in one clock domain
+  // makes reasoning about them simpler.
   fifo #(.LOGDEPTH(LOGDEPTH), .WIDTH(16))
   fifo (.clk(clk10), .rst_n(rst_n),
         .full(fifo_full), .empty(fifo_empty),
-        .we(biu_data_vld), .re(sam_en),
+        .we(biu_data_vld), .re(sam_en10),
         .d(biu_data), .q(fifo_q));
 
-  sync #(.N(2), .WIDTH(16))
-  fifo_q_sync(.clk(clk24),
-              .d(fifo_q),
-              .q(fifo_q24));
-  // deliberately one stage longer than the above, see note below
+  // syncronize the valid signal so we only latch valid samples
+  // We use a 3-stage syncrhonizer to allow a cycle for the sample to
+  // latch in the FIFO output
+  wire fifo_q_vld24;
   sync #(.N(3))
   fifo_vld_sync(.clk(clk24),
-                .d(!fifo_empty),
+                .d(sam_en10),
                 .q(fifo_q_vld24));
 
   logic [15:0] audio_buf;
-  always @(posedge clk) begin
+  always @(posedge clk24) begin
     if(!rst_n) begin
       audio_buf <= '0;
     end else begin
-      // This is not a single-cycle pulse in clk24 domain, but that's okay;
-      // the audio rate is relatively slow and we know the data is stable by
-      // now. The i2s_tx will sample this for exactly one clk24.
-      if(fifo_q_vld24) audio_buf <= fifo_q24;
+      if(fifo_q_vld24) audio_buf <= fifo_q;
     end
   end
 
@@ -72,7 +91,7 @@ module sample_fetch
         // check if BIU accepted our fetch request
         if(biu_ack) begin
           fetch_addr <= fetch_addr + 23'd1;
-          fetch_len <= len_remaining - 16'd1;
+          fetch_len <= fetch_len - 16'd1;
         end
       end else begin
         // TODO: allow an in-flight command to be aborted for a new one
