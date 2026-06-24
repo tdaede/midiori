@@ -99,18 +99,17 @@ module top(input wire         clk24,
   wire addr_dir_in = !card_is_master;
   assign addr_dir = addr_dir_in | !exreset_n;
 
-  // we never write
-  assign rw_drv_n = 1'b1;
-
   // TODO: Mach-2p leaves this unconnected, which means it's pulled high
   assign exown_drv_n = 1'b1;
   // assign exown_drv_n = !card_is_master;
 
   assign fc = (card_is_master) ? 3'b101 : 3'b111;
 
-  // tristate management
+  // output management
   // simple input, tristate output
   localparam SIMPLE_IN_TRI_OUT = 6'b1010_01;
+  // simple input, simple registered output
+  localparam SIMPLE_IN_REG_OUT = 6'b0101_01;
   generate
     for(genvar i = 1; i <= $bits(ab); i++) begin
       SB_IO #(.PIN_TYPE(SIMPLE_IN_TRI_OUT))
@@ -127,6 +126,39 @@ module top(input wire         clk24,
 	           .D_IN_0(data_in[i]));
     end
   endgenerate
+
+  // control signals driven when mastering
+  logic as_drv_n_comb, rw_drv_n_comb, lds_drv_n_comb, uds_drv_n_comb;
+
+  // AS
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
+  as_io (.D_OUT_0(as_drv_n_comb),
+         .PACKAGE_PIN(as_drv_n),
+         .OUTPUT_CLK(clk10),
+         .D_IN_0());
+  // RW
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
+  rw_io (.D_OUT_0(rw_drv_n_comb),
+         .PACKAGE_PIN(rw_drv_n),
+         .OUTPUT_CLK(clk10),
+         .D_IN_0());
+
+  // LDS
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
+  lds_io (.D_OUT_0(lds_drv_n_comb),
+          .PACKAGE_PIN(lds_drv_n),
+          .OUTPUT_CLK(clk10),
+          .D_IN_0());
+
+  // UDS
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
+  uds_io (.D_OUT_0(uds_drv_n_comb),
+          .PACKAGE_PIN(uds_drv_n),
+          .OUTPUT_CLK(clk10),
+          .D_IN_0());
+
+  // we never write
+  assign rw_drv_n_comb = 1'b1;
 
   // ensure we can't accidentally select ourselves via a wayward DMA
   wire cardsel = !card_is_master && addr_in[23:4] == BASE_ADDRESS[23:4];
@@ -163,6 +195,25 @@ module top(input wire         clk24,
   logic [1:0] command;
   assign cmd_vld = command[0];
 
+  // bus control generation
+  always_comb begin
+    as_drv_n_comb = 1'b1;
+    lds_drv_n_comb = 1'b1;
+    uds_drv_n_comb = 1'b1;
+    case(bus_fsm_state)
+      MASTER_ADDRESS: begin
+        as_drv_n_comb = 1'b0;
+        lds_drv_n_comb = 1'b0;
+        uds_drv_n_comb = 1'b0;
+      end
+      MASTER_DATA: begin
+        as_drv_n_comb = 1'b0;
+        lds_drv_n_comb = 1'b0;
+        uds_drv_n_comb = 1'b0;
+      end
+    endcase
+  end
+
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
       command        <= '0;
@@ -173,9 +224,6 @@ module top(input wire         clk24,
       dtack_drv_n    <= 1'b1;
       br_n           <= 1'b1;
       bgack_n        <= 1'b1;
-      as_drv_n       <= 1'b1;
-      lds_drv_n      <= 1'b1;
-      uds_drv_n      <= 1'b1;
       xltr_oe_n      <= 1'b1;
     end else begin
       // bus FSM control
@@ -255,9 +303,6 @@ module top(input wire         clk24,
         MASTER_ADDRESS: begin
           biu_ack <= 1'b0;
           bus_fsm_state <= MASTER_DATA;
-          as_drv_n <= 1'b0;
-          lds_drv_n <= 1'b0;
-          uds_drv_n <= 1'b0;
         end
         MASTER_DATA: begin
           // wait for the slave to ACK the transfer
@@ -266,10 +311,6 @@ module top(input wire         clk24,
             // latch the return data
             biu_data <= data_in;
             biu_data_vld <= 1'b1;
-            // end the read cycle
-            as_drv_n <= 1'b1;
-            lds_drv_n <= 1'b1;
-            uds_drv_n <= 1'b1;
             if(biu_addr_vld) begin
               bus_fsm_state <= MASTER_ADDRESS_WAIT;
             end else begin
