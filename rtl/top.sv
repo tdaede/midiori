@@ -94,10 +94,10 @@ module top(input wire         clk24,
   logic card_is_master;
   // less ambiguous name
   wire data_dir_in = card_is_master | iddir;
-  assign data_dir  = data_dir_in | !exreset_n;
+  assign data_dir = data_dir_in | !exreset_n;
 
   wire addr_dir_in = !card_is_master;
-  assign addr_dir  = addr_dir_in | !exreset_n;
+  assign addr_dir = addr_dir_in | !exreset_n;
 
   // we never write
   assign rw_drv_n = 1'b1;
@@ -211,8 +211,8 @@ module top(input wire         clk24,
             case(addr_in[2:1])
               2'h0: cmd_addr[23:16] <= data_in[7:0];  // addr hi
               2'h1: cmd_addr[15:1]  <= data_in[15:1]; // addr lo
-              2'h2: cmd_len         <= data_in;       // data
-              2'h3: command         <= data_in[1:0];
+              2'h2: cmd_len         <= data_in;       // sample length
+              2'h3: command         <= data_in[1:0];  // playback start
             endcase
             bus_fsm_state <= SLAVE_WAIT;
           end
@@ -223,17 +223,18 @@ module top(input wire         clk24,
           if(as_n) begin
             // now we can deassert DTACK and end the bus cycle
             dtack_drv_n <= 1'b1;
-            xltr_oe_n   <= 1'b1;
+            xltr_oe_n <= 1'b1;
             bus_fsm_state <= IDLE;
           end
         end
-        MASTER_GRANT_WAIT0: begin          br_n     <= 1'b0;
+        MASTER_GRANT_WAIT0: begin 
+          br_n <= 1'b0;
           // TODO: we don't have BGACK as an input. YOLO
           if(!bg_n_sync & as_n_sync & dtack_n_sync) begin
             // acknowledge the bus grant, we now control the bus
             card_is_master <= 1'b1;
-            bgack_n        <= 1'b0;
-            bus_fsm_state  <= MASTER_GRANT_WAIT1;
+            bgack_n <= 1'b0;
+            bus_fsm_state <= MASTER_GRANT_WAIT1;
           end
         end
         MASTER_GRANT_WAIT1: begin
@@ -241,7 +242,7 @@ module top(input wire         clk24,
           br_n <= 1'b1;
           if(bg_n_sync) begin
             // deassert the bus request and hold acknowledge until done
-            xltr_oe_n     <= 1'b0;
+            xltr_oe_n <= 1'b0;
             bus_fsm_state <= MASTER_ADDRESS_WAIT;
           end
         end
@@ -266,13 +267,13 @@ module top(input wire         clk24,
             biu_data <= data_in;
             biu_data_vld <= 1'b1;
             // end the read cycle
-            as_drv_n       <= 1'b1;
-            lds_drv_n      <= 1'b1;
-            uds_drv_n      <= 1'b1;
+            as_drv_n <= 1'b1;
+            lds_drv_n <= 1'b1;
+            uds_drv_n <= 1'b1;
             if(biu_addr_vld) begin
               bus_fsm_state <= MASTER_ADDRESS_WAIT;
             end else begin
-              bus_fsm_state  <= MASTER_DONE_WAIT;
+              bus_fsm_state <= MASTER_DONE_WAIT;
             end
           end
         end
