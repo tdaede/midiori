@@ -2,7 +2,7 @@
 
 // generate I2S signals from stereo 32-bit 48KHz input
 module i2s_tx(input wire clk24, // assumes 24.576MHz
-              input wire rst_n,
+              input wire rst24_n,
               input wire [31:0] in_l,
               input wire [31:0] in_r,
               output logic smute,
@@ -34,7 +34,7 @@ module i2s_tx(input wire clk24, // assumes 24.576MHz
   assign sdti = sr[63];
 
   always @(posedge clk24) begin
-    if(!rst_n) begin
+    if(!rst24_n) begin
       i2scnt <= '0;
       sr <= '0;
     end else begin

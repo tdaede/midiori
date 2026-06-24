@@ -3,14 +3,14 @@
 // TODO: should not need reset but simulation workarounds not happy
 module toggle_sync(input wire clksrc,
                    input wire clkdst,
-                   input wire rst_n,
+                   input wire rstsrc_n,
                    input wire d,
                    output logic q);
   logic a;
   logic b, c;
 
   always @(posedge clksrc) begin
-    if(!rst_n) begin
+    if(!rstsrc_n) begin
       a <= '0;
     end else begin
       a <= a ^ d;

@@ -37,6 +37,10 @@ module top(input wire         clk24,
 
   localparam logic [23:0] BASE_ADDRESS = 24'hEAFA00;
 
+  wire rst10_n, rst24_n;
+  sync #(.N(4)) rst10_sync(.clk(clk10), .d(exreset_n), .q(rst10_n));
+  sync #(.N(4)) rst24_sync(.clk(clk24), .d(exreset_n), .q(rst24_n));
+
   logic [23:1] cmd_addr;
   logic [15:0] cmd_len;
   logic cmd_vld;
@@ -57,7 +61,8 @@ module top(input wire         clk24,
   sample_fetch #(.LOGDEPTH(4))
   sample_fetch(.clk10,
                .clk24,
-               .rst_n(exreset_n),
+               .rst10_n,
+               .rst24_n,
                .cmd_addr,
                .cmd_len,
                .cmd_vld,
@@ -71,16 +76,13 @@ module top(input wire         clk24,
                .cmd_done);
 
   i2s_tx i2s_tx(.clk24,
-                .rst_n(exreset_n),
+                .rst24_n,
                 .in_l(audio_l),
                 .in_r(audio_r),
                 .smute,
                 .bick,
                 .sdti,
                 .lrck);
-
-  // TODO: remove alias to avoid clock ambiguity
-  wire clk = clk10;
 
   logic [$bits(ab):1] addr_out, addr_in;
   logic [$bits(db)-1:0] data_out, data_in;
@@ -144,21 +146,25 @@ module top(input wire         clk24,
                     MASTER_ADDRESS_WAIT,
                     MASTER_ADDRESS,
                     MASTER_DATA,
+                    MASTER_DONE_WAIT,
                     MASTER_DONE}
        bus_fsm_state;
 
   wire dtack_n_sync;
-  sync dtack_sync_gen(.clk, .d(dtack_n), .q(dtack_n_sync));
+  sync dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
 
   wire bg_n_sync;
-  sync bg_sync_gen(.clk, .d(bg_n), .q(bg_n_sync));
+  sync #(.N(2)) bg_sync_gen(.clk(clk10), .d(bg_n), .q(bg_n_sync));
+
+  wire as_n_sync;
+  sync #(.N(2)) as_sync_gen(.clk(clk10), .d(as_n), .q(as_n_sync));
 
   // TODO: more commands
   logic [1:0] command;
   assign cmd_vld = command[0];
 
-  always_ff @(posedge clk) begin
-    if(!exreset_n) begin
+  always_ff @(posedge clk10) begin
+    if(!rst10_n) begin
       command        <= '0;
       bus_fsm_state  <= IDLE;
       card_is_master <= 1'b0;
@@ -221,10 +227,9 @@ module top(input wire         clk24,
             bus_fsm_state <= IDLE;
           end
         end
-        MASTER_GRANT_WAIT0: begin
-          br_n     <= 1'b0;
+        MASTER_GRANT_WAIT0: begin          br_n     <= 1'b0;
           // TODO: we don't have BGACK as an input. YOLO
-          if(!bg_n_sync & as_n & dtack_n_sync) begin
+          if(!bg_n_sync & as_n_sync & dtack_n_sync) begin
             // acknowledge the bus grant, we now control the bus
             card_is_master <= 1'b1;
             bgack_n        <= 1'b0;
@@ -233,7 +238,7 @@ module top(input wire         clk24,
         end
         MASTER_GRANT_WAIT1: begin
           // wait for bg to deassert before proceeding
-          br_n          <= 1'b1;
+          br_n <= 1'b1;
           if(bg_n_sync) begin
             // deassert the bus request and hold acknowledge until done
             xltr_oe_n     <= 1'b0;
@@ -267,19 +272,20 @@ module top(input wire         clk24,
             if(biu_addr_vld) begin
               bus_fsm_state <= MASTER_ADDRESS_WAIT;
             end else begin
-              // bus mastering complete
-              xltr_oe_n      <= 1'b1;
-              card_is_master <= 1'b0;
-              bus_fsm_state  <= MASTER_DONE;
+              bus_fsm_state  <= MASTER_DONE_WAIT;
             end
           end
         end
+        MASTER_DONE_WAIT: begin
+          // bus mastering complete
+          biu_data_vld <= 1'b0; // valid pulse must be cleared
+          xltr_oe_n <= 1'b1;
+          card_is_master <= 1'b0;
+          bus_fsm_state <= MASTER_DONE;
+        end
         MASTER_DONE: begin
-          biu_data_vld   <= 1'b0; // valid pulse must be cleared
           bgack_n <= 1'b1;
           command <= '0;
-          // wait for transaction to finish
-          // TODO: this isn't strictly necessary
           bus_fsm_state <= IDLE;
         end
       endcase
