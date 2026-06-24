@@ -4,7 +4,8 @@ module sample_fetch
   #(parameter LOGDEPTH=4)
   (input wire clk10,
    input wire clk24,
-   input wire rst_n,
+   input wire rst10_n,
+   input wire rst24_n,
    input wire [23:1] cmd_addr,
    input wire [15:0] cmd_len,
    input wire cmd_vld,
@@ -30,27 +31,29 @@ module sample_fetch
   // sample update rate
   sample_timer #(.WIDTH(16))
   sample_timer(.clk(clk24),
-               .rst_n(rst_n),
+               .rst_n(rst24_n),
                .en(1'b1), // TODO: maybe stop fetching on empty? IDK
                .period(RATE_16KHZ),
                .pulse(sam_en24));
   // syncronize the sample enable pulse
   toggle_sync timer_sync(.clksrc(clk24),
                          .clkdst(clk10),
-                         .rst_n(rst_n),
+                         .rstsrc_n(rst24_n),
                          .d(sam_en24),
                          .q(sam_en10));
 
 
   // TODO: hack, FIFO should use a watermark
+  wire fifo_full, fifo_empty;
   logic [LOGDEPTH-1:0] credits;
+  wire sample_popped = sam_en10 & !fifo_empty;
   always @(posedge clk10) begin
-    if(!rst_n) begin
+    if(!rst10_n) begin
       credits <= 2**(LOGDEPTH-1);
     end else begin
-      if(biu_ack && !sam_en10) begin
+      if(biu_ack && !sample_popped) begin
         credits <= credits - LOGDEPTH'(1);
-      end else if(!biu_ack && sam_en10) begin
+      end else if(!biu_ack && sample_popped) begin
         credits <= credits + LOGDEPTH'(1);
       end
     end
@@ -61,7 +64,6 @@ module sample_fetch
   assign cmd_done = !fetch_len;
   assign biu_addr_vld = !cmd_done && credits;
 
-  wire fifo_full, fifo_empty;
   wire [15:0] fifo_q;
   // TODO: current CDC is goofy (though safe)
   // the FIFO is fully synchronous and we just CDC the req/ack signals
@@ -70,7 +72,7 @@ module sample_fetch
   // to using a real async FIFO. Keeping all the counters in one clock domain
   // makes reasoning about them simpler.
   fifo #(.LOGDEPTH(LOGDEPTH), .WIDTH(16))
-  fifo (.clk(clk10), .rst_n(rst_n),
+  fifo (.clk(clk10), .rst_n(rst10_n),
         .full(fifo_full), .empty(fifo_empty),
         .we(biu_data_vld), .re(sam_en10),
         .d(biu_data), .q(fifo_q));
@@ -86,7 +88,7 @@ module sample_fetch
 
   logic [15:0] audio_buf;
   always @(posedge clk24) begin
-    if(!rst_n) begin
+    if(!rst24_n) begin
       audio_buf <= '0;
     end else begin
       if(fifo_q_vld24) audio_buf <= fifo_q;
@@ -99,7 +101,7 @@ module sample_fetch
 
   // logic runs in clk10 since it doesn't need to be fast and minimizes CDC
   always @(posedge clk10) begin
-    if(!rst_n) begin
+    if(!rst10_n) begin
       // clearing addr not strictly necessary, but good hygiene
       fetch_addr <= '0;
       fetch_len <= '0;

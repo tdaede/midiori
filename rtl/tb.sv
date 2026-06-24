@@ -59,7 +59,6 @@ module tb;
 
   task write_reg(input logic [1:0] reg_num, input logic [15:0] data);
     assert(tb_master);
-    tb_rw      = 1'b0;
     tb_addr    = BASE_ADDR[23:1] | reg_num;
     tb_data    = data;
     tb_rw      = '0;
@@ -67,11 +66,29 @@ module tb;
     tb_uds_n   = '0;
     tb_as_n    = '0;
     @(negedge dtack_n);
+    @(posedge clk10);
     tb_as_n    = 1'bz;
     tb_rw      = 1'bz;
     tb_lds_n   = 1'bz;
     tb_uds_n   = 1'bz;
     @(posedge dtack_n);
+  endtask
+
+  task read_reg(input logic [1:0] reg_num, output logic [15:0] data);
+    assert(tb_master);
+    tb_addr    = BASE_ADDR[23:1] | reg_num;
+    tb_rw      = 1'b1;
+    tb_lds_n   = '0;
+    tb_uds_n   = '0;
+    tb_as_n    = '0;
+    @(negedge dtack_n);
+    data       = db;
+    tb_as_n    = 1'bz;
+    tb_rw      = 1'bz;
+    tb_lds_n   = 1'bz;
+    tb_uds_n   = 1'bz;
+    @(posedge dtack_n);
+    @(posedge clk10);
   endtask
 
   task bus_arb();
@@ -90,11 +107,15 @@ module tb;
     end
   endtask
 
+  function logic [15:0] memfunc(input logic [23:1] ab);
+    return (ab & 1023) << 5;
+  endfunction
+
   task tb_slave_access();
     assert(!tb_master);
     assert(!as_n);
     assert(rw); // only read supported for now
-    tb_data = 16'hCAFE;
+    tb_data = memfunc(ab);
     tb_dtack_n = '0;
     @(posedge as_n);
     tb_dtack_n = '1;
@@ -104,6 +125,7 @@ module tb;
 
   top top(.*);
 
+  logic [15:0] rd_tmp;
   initial begin
     $dumpfile("dump.fst");
     $dumpvars(0, tb);
@@ -133,9 +155,14 @@ module tb;
     write_reg(4'h3, 16'h0003);
     for(int i = 0; i < 40000; i++) begin
       bus_arb();
-      if(!tb_master && !as_n) begin
-        tb_slave_access();
+      if(!tb_master) begin
+        if(!as_n) begin
+          tb_slave_access();
+        end else begin
+          @(posedge clk10);
+        end
       end else begin
+        // read_reg(4'h2, rd_tmp);
         @(posedge clk10);
       end
     end
