@@ -63,6 +63,7 @@ set_io br_n 113
 set_io bg_n 122
 set_io bgack_n 107
 set_io exown_drv_n 114
+set_io exreq_drv_n 116
 set_io fc[0] 95
 set_io fc[1] 96
 set_io fc[2] 97
