@@ -30,6 +30,7 @@ module tb;
   logic       xltr_oe_n;
   logic       exown_drv_n;
   logic       expcl_n;
+  logic       exreq_drv_n;
   logic [2:0] fc;
   logic       bick;
   logic       smute;

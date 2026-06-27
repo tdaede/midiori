@@ -29,6 +29,7 @@ module top(input wire         clk24,
            output logic       xltr_oe_n,
            output logic       exown_drv_n,
            output logic       expcl_n,
+           output logic       exreq_drv_n,
            output logic [2:0] fc,
            output logic       bick,
            output logic       smute,
@@ -90,6 +91,7 @@ module top(input wire         clk24,
   assign irq2_n = 1'b1;
   assign irq4_n = 1'b1;
   assign expcl_n = 1'b1;
+  assign exreq_drv_n = 1'b1;
 
   logic card_is_master;
   // less ambiguous name
@@ -175,6 +177,7 @@ module top(input wire         clk24,
                     SLAVE_WAIT,
                     MASTER_GRANT_WAIT0,
                     MASTER_GRANT_WAIT1,
+                    MASTER_GRANT_WAIT2,
                     MASTER_ADDRESS_WAIT,
                     MASTER_ADDRESS,
                     MASTER_DATA,
@@ -183,7 +186,7 @@ module top(input wire         clk24,
        bus_fsm_state;
 
   wire dtack_n_sync;
-  sync dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
+  sync #(.N(2)) dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
 
   wire bg_n_sync;
   sync #(.N(2)) bg_sync_gen(.clk(clk10), .d(bg_n), .q(bg_n_sync));
@@ -277,15 +280,20 @@ module top(input wire         clk24,
         end
         MASTER_GRANT_WAIT0: begin 
           br_n <= 1'b0;
+          if(!bg_n_sync) begin
+            bus_fsm_state <= MASTER_GRANT_WAIT1;
+          end
+        end
+        MASTER_GRANT_WAIT1: begin
           // TODO: we don't have BGACK as an input. YOLO
           if(!bg_n_sync & as_n_sync & dtack_n_sync) begin
             // acknowledge the bus grant, we now control the bus
             card_is_master <= 1'b1;
             bgack_n <= 1'b0;
-            bus_fsm_state <= MASTER_GRANT_WAIT1;
+            bus_fsm_state <= MASTER_GRANT_WAIT2;
           end
         end
-        MASTER_GRANT_WAIT1: begin
+        MASTER_GRANT_WAIT2: begin
           // wait for bg to deassert before proceeding
           br_n <= 1'b1;
           if(bg_n_sync) begin
