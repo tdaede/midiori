@@ -1,11 +1,12 @@
 `default_nettype none
 
 // TODO: should not need reset but simulation workarounds not happy
-module toggle_sync(input wire clksrc,
-                   input wire clkdst,
-                   input wire rstsrc_n,
-                   input wire d,
-                   output logic q);
+(*keep="true"*) module toggle_sync
+  (input wire clksrc,
+   input wire clkdst,
+   input wire rstsrc_n,
+   input wire d,
+   output logic q);
   logic a;
   logic b, c;
 

@@ -151,9 +151,13 @@ module tb;
     exreset_n = 1'b1;
     repeat (32) @(posedge clk10);
     write_reg(2'h0, 16'h0010);
+    repeat (32) @(posedge clk10);
     write_reg(2'h1, 16'h0000);
+    repeat (32) @(posedge clk10);
     write_reg(4'h2, 16'h0020);
+    repeat (32) @(posedge clk10);
     write_reg(4'h3, 16'h0003);
+    repeat (32) @(posedge clk10);
     for(int i = 0; i < 40000; i++) begin
       bus_arb();
       if(!tb_master) begin
@@ -163,7 +167,8 @@ module tb;
           @(posedge clk10);
         end
       end else begin
-        // read_reg(4'h2, rd_tmp);
+        read_reg(4'h2, rd_tmp);
+        if(rd_tmp & 1) $finish;
         @(posedge clk10);
       end
     end

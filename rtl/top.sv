@@ -58,7 +58,6 @@ module top(input wire         clk24,
   assign data_out_reg = {15'd0, cmd_done};
 
   // TODO: move bus state machine into BIU module
-  // TODO: add reset synchronizers
   sample_fetch #(.LOGDEPTH(4))
   sample_fetch(.clk10,
                .clk24,
@@ -163,20 +162,17 @@ module top(input wire         clk24,
   assign rw_drv_n_comb = 1'b1;
 
   // ensure we can't accidentally select ourselves via a wayward DMA
+  // TODO: need to handle elsewhere as we don't observe BGACK and won't get a
+  // timeout failure
   wire cardsel = !card_is_master && addr_in[23:4] == BASE_ADDRESS[23:4];
-
-  // Iverilog can't do bit select in always_comb
-  wire reg_read_sel = addr_in[2];
-
-  // data out selection
-  assign data_out = reg_read_sel ? data_out_reg : 16'hBEEF;
 
   enum logic [3:0] {IDLE,
                     SLAVE_READ,
                     SLAVE_WRITE,
-                    SLAVE_WAIT,
-                    MASTER_GRANT_WAIT0,
-                    MASTER_GRANT_WAIT1,
+                    SLAVE_WAIT0,
+                    SLAVE_WAIT1,
+                    SLAVE_WAIT2,
+                    MASTER_GRANT_WAIT,
                     MASTER_ADDRESS_WAIT,
                     MASTER_ADDRESS,
                     MASTER_DATA,
@@ -199,9 +195,30 @@ module top(input wire         clk24,
   wire bg_n_sync;
   sync #(.N(3)) bg_sync_gen(.clk(clk10), .d(bg_n), .q(bg_n_sync));
 
+  // Address is not CDCed so we need to qualify it on the synched AS. There
+  // may be a way to do this with fewer delays but I have yet to find one that
+  // works. This also means we must wait for this to clear out after each slave
+  // access.
+  wire card_slave_en;
+  sync cs_sync_gen (.clk(clk10), .d(!as_n & cardsel), .q(card_slave_en));
+
+  // CDCed copy of the low bits of the address bus
+  wire [2:1] ab_sync;
+  sync #(.WIDTH(2))
+  ab_sync_gen (.clk(clk10), .d(addr_in[2:1]), .q(ab_sync[2:1]));
+
+  // Iverilog can't do bit select in always_comb
+  wire reg_read_sel = ab_sync[2];
+
+  // data out selection
+  assign data_out = reg_read_sel ? data_out_reg : 16'hBEEF;
+
   // TODO: more commands
   logic [1:0] command;
   assign cmd_vld = command[0];
+
+  // needs to be combinational so we respond fast enough
+  assign dtack_drv_n = !(!as_n && bus_fsm_state == SLAVE_WAIT0);
 
   // bus control generation
   always_comb begin
@@ -222,6 +239,8 @@ module top(input wire         clk24,
     endcase
   end
 
+  wire ready_to_master = !br_n & !bg_n_sync & as_n_sync & dtack_n_sync;
+
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
       command        <= '0;
@@ -229,7 +248,6 @@ module top(input wire         clk24,
       card_is_master <= 1'b0;
       biu_ack        <= 1'b0;
       biu_data_vld   <= 1'b0;
-      dtack_drv_n    <= 1'b1;
       br_n           <= 1'b1;
       bgack_n        <= 1'b1;
       xltr_oe_n      <= 1'b1;
@@ -238,11 +256,13 @@ module top(input wire         clk24,
       case(bus_fsm_state)
         IDLE: begin
           command <= '0; // reset pending command
-          // disable the data bus drivers by default
+          // Disable the data bus drivers by default
           xltr_oe_n <= 1'b1;
+          // If there is a fetch request, indicate we'd like control of the bus.
+          // This latches until we clear it after becoming master.
+          if(biu_addr_vld) br_n <= 1'b0;
           // Prioritize CPU-side access over our own sample fetches.
-          // It should only be a few cycles until it runs another ifetch.
-          if(cardsel & !as_n) begin
+          if(card_slave_en) begin
             // activate the data bus drivers early
             xltr_oe_n <= 1'b0;
             // TODO: do we need to synchronize RW?
@@ -252,49 +272,53 @@ module top(input wire         clk24,
             // https://github.com/steveicarus/iverilog/issues/280
             if(rw) bus_fsm_state <= SLAVE_READ;
             else bus_fsm_state <= SLAVE_WRITE;
-          end else if(biu_addr_vld) begin
-            // sample fetch unit wants to read
-            bus_fsm_state <= MASTER_GRANT_WAIT0;
+          end else if(ready_to_master) begin
+            // We aren't allowed to deassert BR once asserted, so we go through
+            // the arbitration sequence even if an intervening write cleared the
+            // pending request. We'll just waste a few cycles going in and out
+            // of master mode in this case.
+            // TODO: we don't have BGACK as an input. Outside X68K makes it
+            // look like we don't need it.
+            // If bus granted and no txn in-progress, transition to master.
+            // Acknowledge the bus grant, we now control the bus
+            card_is_master <= 1'b1;
+            bgack_n <= 1'b0;
+            bus_fsm_state <= MASTER_GRANT_WAIT;
           end
         end
         SLAVE_READ: begin
-          bus_fsm_state <= SLAVE_WAIT;
+          bus_fsm_state <= SLAVE_WAIT0;
         end
         SLAVE_WRITE: begin
-          // wait for byte strobe
+          // wait for at least one strobe
           if(!lds_n | !uds_n) begin
             // register write
-            case(addr_in[2:1])
+            case(ab_sync[2:1])
               2'h0: cmd_addr[23:16] <= data_in[7:0];  // addr hi
               2'h1: cmd_addr[15:1]  <= data_in[15:1]; // addr lo
               2'h2: cmd_len         <= data_in;       // sample length
               2'h3: command         <= data_in[1:0];  // playback start
             endcase
-            bus_fsm_state <= SLAVE_WAIT;
+            bus_fsm_state <= SLAVE_WAIT0;
           end
         end
-        SLAVE_WAIT: begin
-          dtack_drv_n <= 1'b0;
+        SLAVE_WAIT0: begin
           // wait for AS deassertion
           if(as_n) begin
             // now we can deassert DTACK and end the bus cycle
-            dtack_drv_n <= 1'b1;
             xltr_oe_n <= 1'b1;
-            bus_fsm_state <= IDLE;
+            bus_fsm_state <= SLAVE_WAIT1;
           end
         end
-        MASTER_GRANT_WAIT0: begin 
-          br_n <= 1'b0;
-          // TODO: we don't have BGACK as an input. Outside makes it look like
-          // we don't need it.
-          if(!bg_n_sync && as_n_sync && dtack_n_sync) begin
-            // acknowledge the bus grant, we now control the bus
-            card_is_master <= 1'b1;
-            bgack_n <= 1'b0;
-            bus_fsm_state <= MASTER_GRANT_WAIT1;
-          end
+        SLAVE_WAIT1: begin
+          // this is to give the address synchronizer time to clear
+          bus_fsm_state <= SLAVE_WAIT2;
         end
-        MASTER_GRANT_WAIT1: begin
+        SLAVE_WAIT2: begin
+          // same as above
+          bus_fsm_state <= IDLE;
+        end
+        MASTER_GRANT_WAIT: begin
           // wait for bg to deassert before proceeding
           // Motorola docs don't indicate this is necessary, but we get sample
           // corruption if we don't do it :-/
