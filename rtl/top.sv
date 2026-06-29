@@ -177,7 +177,6 @@ module top(input wire         clk24,
                     SLAVE_WAIT,
                     MASTER_GRANT_WAIT0,
                     MASTER_GRANT_WAIT1,
-                    MASTER_GRANT_WAIT2,
                     MASTER_ADDRESS_WAIT,
                     MASTER_ADDRESS,
                     MASTER_DATA,
@@ -188,11 +187,17 @@ module top(input wire         clk24,
   wire dtack_n_sync;
   sync #(.N(2)) dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
 
-  wire bg_n_sync;
-  sync #(.N(2)) bg_sync_gen(.clk(clk10), .d(bg_n), .q(bg_n_sync));
-
+  // AS is synchronized but the bus handshake needs a delayed copy to match the
+  // DTACK timing so we can follow them together.
   wire as_n_sync;
   sync #(.N(2)) as_sync_gen(.clk(clk10), .d(as_n), .q(as_n_sync));
+
+  // This synchronizer must be 1 flop longer than AS/DTACK to work around a bug
+  // in the XVI's CDC: In 16MHz mode, assertion of AS may be missed until a
+  // cycle after AS, so we need to give it a cycle to arrive before we start
+  // looking at DTACK/AS.
+  wire bg_n_sync;
+  sync #(.N(3)) bg_sync_gen(.clk(clk10), .d(bg_n), .q(bg_n_sync));
 
   // TODO: more commands
   logic [1:0] command;
@@ -280,21 +285,19 @@ module top(input wire         clk24,
         end
         MASTER_GRANT_WAIT0: begin 
           br_n <= 1'b0;
-          if(!bg_n_sync) begin
+          // TODO: we don't have BGACK as an input. Outside makes it look like
+          // we don't need it.
+          if(!bg_n_sync && as_n_sync && dtack_n_sync) begin
+            // acknowledge the bus grant, we now control the bus
+            card_is_master <= 1'b1;
+            bgack_n <= 1'b0;
             bus_fsm_state <= MASTER_GRANT_WAIT1;
           end
         end
         MASTER_GRANT_WAIT1: begin
-          // TODO: we don't have BGACK as an input. YOLO
-          if(!bg_n_sync & as_n_sync & dtack_n_sync) begin
-            // acknowledge the bus grant, we now control the bus
-            card_is_master <= 1'b1;
-            bgack_n <= 1'b0;
-            bus_fsm_state <= MASTER_GRANT_WAIT2;
-          end
-        end
-        MASTER_GRANT_WAIT2: begin
           // wait for bg to deassert before proceeding
+          // Motorola docs don't indicate this is necessary, but we get sample
+          // corruption if we don't do it :-/
           br_n <= 1'b1;
           if(bg_n_sync) begin
             // deassert the bus request and hold acknowledge until done
