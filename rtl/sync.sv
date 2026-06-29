@@ -2,6 +2,7 @@
 
 
 // N-stage synchronizer
+(* keep="true" *)
 module sync #(parameter N=2, WIDTH=1)
   (input wire clk,
    input wire [WIDTH-1:0] d,
