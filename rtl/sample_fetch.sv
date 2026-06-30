@@ -7,7 +7,8 @@ module sample_fetch
    input wire rst10_n,
    input wire rst24_n,
    input wire [23:1] cmd_addr,
-   input wire [15:0] cmd_len,
+   input wire [23:1] cmd_len,
+   input wire [15:0] cmd_rate,
    input wire cmd_vld,
    input wire biu_ack,
    input wire [15:0] biu_data,
@@ -20,22 +21,33 @@ module sample_fetch
 
   // current command state
   logic [23:1] fetch_addr;
-  logic [15:0] fetch_len;
+  logic [23:1] fetch_len;
+  // TODO: if we know the frontend is slow enough, we can avoid this staging
+  // buffer since we can fetch from the upstream copy. We could even handshake
+  // if we're feeling spicy.
+  logic [15:0] period10;
 
   assign biu_fetch_addr = fetch_addr;
 
   // TODO: move to ports
-  localparam bit [15:0] RATE_16KHZ = 24576000/16000;
+  // localparam bit [15:0] RATE_16KHZ = 24576000/16000;
+  logic [15:0] period24;
   wire sam_en10, sam_en24;
+
+  wire period_update24;
+  sync period_update_sync(.clk(clk24), .d(cmd_vld), .q(period_update24));
+  dff #(.WIDTH(16))
+  period24_reg(.clk(clk24), .rst_n(rst24_n),
+               .en(period_update24), .d(period10), .q(period24));
 
   // sample update rate
   sample_timer #(.WIDTH(16))
   sample_timer(.clk(clk24),
                .rst_n(rst24_n),
                .en(1'b1), // TODO: maybe stop fetching on empty? IDK
-               .period(RATE_16KHZ),
+               .period(period24),
                .pulse(sam_en24));
-  // syncronize the sample enable pulse
+  // synchronize the sample enable pulse
   toggle_sync timer_sync(.clksrc(clk24),
                          .clkdst(clk10),
                          .rstsrc_n(rst24_n),
@@ -43,13 +55,15 @@ module sample_fetch
                          .q(sam_en10));
 
 
-  // TODO: hack, FIFO should use a watermark
+  // TODO: expose interface so we can load balance multiple channels
+  // We should also batch requests instead of fetching every time the queue has
+  // space.
   wire fifo_full, fifo_empty;
-  logic [LOGDEPTH-1:0] credits;
+  logic [LOGDEPTH:0] credits;
   wire sample_popped = sam_en10 & !fifo_empty;
   always @(posedge clk10) begin
     if(!rst10_n) begin
-      credits <= 2**(LOGDEPTH-1);
+      credits <= 2**LOGDEPTH;
     end else begin
       if(biu_ack && !sample_popped) begin
         credits <= credits - LOGDEPTH'(1);
@@ -58,14 +72,11 @@ module sample_fetch
       end
     end
   end
-  
 
-  // when the count reaches 0, the command is done
-  assign cmd_done = !fetch_len;
-  assign biu_addr_vld = !cmd_done && credits;
+  assign cmd_done = !fetch_len && fifo_empty;
+  assign biu_addr_vld = fetch_len && credits;
 
   wire [15:0] fifo_q;
-  // TODO: current CDC is goofy (though safe)
   // the FIFO is fully synchronous and we just CDC the req/ack signals
   // Given the slow rate at which samples are drained from the FIFO and lack
   // of cycle-level latency requirements, this may actually end up preferrable
@@ -78,7 +89,7 @@ module sample_fetch
         .d(biu_data), .q(fifo_q));
 
   // syncronize the valid signal so we only latch valid samples
-  // We use a 3-stage syncrhonizer to allow a cycle for the sample to
+  // We use a 3-stage synchronizer to allow a cycle for the sample to
   // latch in the FIFO output
   wire fifo_q_vld24;
   sync #(.N(3))
@@ -106,17 +117,18 @@ module sample_fetch
       fetch_addr <= '0;
       fetch_len <= '0;
     end else begin
-      if(!cmd_done) begin
+      if(fetch_len) begin
         // check if BIU accepted our fetch request
         if(biu_ack) begin
           fetch_addr <= fetch_addr + 23'd1;
-          fetch_len <= fetch_len - 16'd1;
+          fetch_len <= fetch_len - 23'd1;
         end
       end else begin
         // TODO: allow an in-flight command to be aborted for a new one
         if(cmd_vld) begin
           fetch_addr <= cmd_addr;
           fetch_len <= cmd_len;
+          period10 <= cmd_rate;
         end
       end
     end

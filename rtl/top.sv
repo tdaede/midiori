@@ -43,7 +43,8 @@ module top(input wire         clk24,
   sync #(.N(4)) rst24_sync(.clk(clk24), .d(exreset_n), .q(rst24_n));
 
   logic [23:1] cmd_addr;
-  logic [15:0] cmd_len;
+  logic [23:1] cmd_len;
+  logic [15:0] cmd_rate;
   logic cmd_vld;
   logic biu_ack;
   logic [15:0] biu_data;
@@ -54,9 +55,6 @@ module top(input wire         clk24,
   logic biu_addr_vld;
   logic cmd_done;
 
-  logic [15:0] data_out_reg;
-  assign data_out_reg = {15'd0, cmd_done};
-
   // TODO: move bus state machine into BIU module
   sample_fetch #(.LOGDEPTH(4))
   sample_fetch(.clk10,
@@ -66,6 +64,7 @@ module top(input wire         clk24,
                .cmd_addr,
                .cmd_len,
                .cmd_vld,
+               .cmd_rate,
                .biu_data,
                .biu_data_vld,
                .audio_l,
@@ -164,7 +163,7 @@ module top(input wire         clk24,
   // ensure we can't accidentally select ourselves via a wayward DMA
   // TODO: need to handle elsewhere as we don't observe BGACK and won't get a
   // timeout failure
-  wire cardsel = !card_is_master && addr_in[23:4] == BASE_ADDRESS[23:4];
+  wire cardsel = !card_is_master && addr_in[23:5] == BASE_ADDRESS[23:5];
 
   enum logic [3:0] {IDLE,
                     SLAVE_READ,
@@ -202,22 +201,18 @@ module top(input wire         clk24,
   wire card_slave_en;
   sync cs_sync_gen (.clk(clk10), .d(!as_n & cardsel), .q(card_slave_en));
 
-  // CDCed copy of the low bits of the address bus
-  wire [2:1] ab_sync;
-  sync #(.WIDTH(2))
-  ab_sync_gen (.clk(clk10), .d(addr_in[2:1]), .q(ab_sync[2:1]));
+  // latch the register selector when we have a new transfer
+  logic [3:0] reg_sel;
 
-  // Iverilog can't do bit select in always_comb
-  wire reg_read_sel = ab_sync[2];
-
-  // data out selection
-  assign data_out = reg_read_sel ? data_out_reg : 16'hBEEF;
+  logic [15:0] data_out_reg;
+  assign data_out = data_out_reg;
 
   // TODO: more commands
   logic [1:0] command;
   assign cmd_vld = command[0];
 
   // needs to be combinational so we respond fast enough
+  // TODO: may need qualification with card address select to work at 24MHz
   assign dtack_drv_n = !(!as_n && bus_fsm_state == SLAVE_WAIT0);
 
   // bus control generation
@@ -251,6 +246,7 @@ module top(input wire         clk24,
       br_n           <= 1'b1;
       bgack_n        <= 1'b1;
       xltr_oe_n      <= 1'b1;
+      reg_sel        <= '0;
     end else begin
       // bus FSM control
       case(bus_fsm_state)
@@ -263,6 +259,8 @@ module top(input wire         clk24,
           if(biu_addr_vld) br_n <= 1'b0;
           // Prioritize CPU-side access over our own sample fetches.
           if(card_slave_en) begin
+            // latch the register register select
+            reg_sel <= addr_in[4:1];
             // activate the data bus drivers early
             xltr_oe_n <= 1'b0;
             // TODO: do we need to synchronize RW?
@@ -287,17 +285,28 @@ module top(input wire         clk24,
           end
         end
         SLAVE_READ: begin
+          // no need to wait for strobes
+          case(reg_sel)
+            4'h2: data_out_reg <= {15'b0, cmd_done};
+            default: data_out_reg <= 16'hBEEF; // Unimplemented
+          endcase
+          // TODO: if for some deranged reason we want to support the atomic
+          // RMW cycle, here's where we'd look for the LDS/UDS/RW change and
+          // move to the write state
           bus_fsm_state <= SLAVE_WAIT0;
         end
         SLAVE_WRITE: begin
           // wait for at least one strobe
           if(!lds_n | !uds_n) begin
             // register write
-            case(ab_sync[2:1])
-              2'h0: cmd_addr[23:16] <= data_in[7:0];  // addr hi
-              2'h1: cmd_addr[15:1]  <= data_in[15:1]; // addr lo
-              2'h2: cmd_len         <= data_in;       // sample length
-              2'h3: command         <= data_in[1:0];  // playback start
+            case(reg_sel)
+              4'h0: cmd_addr[23:16] <= data_in[7:0];  // addr hi
+              4'h1: cmd_addr[15:1]  <= data_in[15:1]; // addr lo
+              4'h2: cmd_len[23:16]  <= data_in[7:0];  // sample length hi
+              4'h3: cmd_len[15:1]   <= data_in[15:1]; // sample length lo
+              4'h4: cmd_rate        <= data_in;       // sample rate divider
+              4'h8: command         <= data_in[1:0];  // playback start
+              default:;                               // do nothing
             endcase
             bus_fsm_state <= SLAVE_WAIT0;
           end
@@ -319,9 +328,11 @@ module top(input wire         clk24,
           bus_fsm_state <= IDLE;
         end
         MASTER_GRANT_WAIT: begin
-          // wait for bg to deassert before proceeding
+          // wait for BG to deassert before proceeding
           // Motorola docs don't indicate this is necessary, but we get sample
           // corruption if we don't do it :-/
+          // TODO: we can actually use a 1-cycle earlier version of the bg_n
+          // sync chain to respond a little earlier.
           br_n <= 1'b1;
           if(bg_n_sync) begin
             // deassert the bus request and hold acknowledge until done
