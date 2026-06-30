@@ -58,7 +58,7 @@ module tb;
 
   localparam logic [23:0] BASE_ADDR = 24'hEAFA00;
 
-  task write_reg(input logic [1:0] reg_num, input logic [15:0] data);
+  task write_reg(input logic [3:0] reg_num, input logic [15:0] data);
     assert(tb_master);
     tb_addr    = BASE_ADDR[23:1] | reg_num;
     tb_data    = data;
@@ -75,7 +75,7 @@ module tb;
     @(posedge dtack_n);
   endtask
 
-  task read_reg(input logic [1:0] reg_num, output logic [15:0] data);
+  task read_reg(input logic [3:0] reg_num, output logic [15:0] data);
     assert(tb_master);
     tb_addr    = BASE_ADDR[23:1] | reg_num;
     tb_rw      = 1'b1;
@@ -150,13 +150,17 @@ module tb;
     repeat (32) @(posedge clk10);
     exreset_n = 1'b1;
     repeat (32) @(posedge clk10);
-    write_reg(2'h0, 16'h0010);
+    write_reg(2'h0, 16'h0010); // addr hi
     repeat (32) @(posedge clk10);
-    write_reg(2'h1, 16'h0000);
+    write_reg(2'h1, 16'h0000); // addr lo
     repeat (32) @(posedge clk10);
-    write_reg(4'h2, 16'h0020);
+    write_reg(4'h2, 16'h0000); // len hi
     repeat (32) @(posedge clk10);
-    write_reg(4'h3, 16'h0003);
+    write_reg(4'h3, 16'h0020); // len lo
+    repeat (32) @(posedge clk10);
+    write_reg(4'h4, 16'(24576000/16000)); // period
+    repeat (32) @(posedge clk10);
+    write_reg(4'h8, 16'h0003);
     repeat (32) @(posedge clk10);
     for(int i = 0; i < 40000; i++) begin
       bus_arb();
