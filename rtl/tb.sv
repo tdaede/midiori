@@ -45,8 +45,6 @@ module tb;
   assign ab = (tb_master) ? tb_addr : 'z;
   assign db = (rw ^ tb_master) ? tb_data : 'z;
 
-  assign dtack_n = (!dtack_drv_n) ? 1'b0 : 'z;
-
   assign as_n = (!as_drv_n) ? 1'b0 : tb_as_n;
   assign lds_n = (!lds_drv_n) ? 1'b0 : tb_lds_n;
   assign uds_n = (!uds_drv_n) ? 1'b0 : tb_uds_n;
@@ -93,23 +91,13 @@ module tb;
   endtask
 
   task bus_arb();
-    if(tb_master) begin
-      if(!br_n) begin
-        bg_n = 1'b0;
-        tb_master = 1'b0;
-        @(negedge bgack_n);
-        @(posedge clk10);
-        bg_n = 1'b1;
-      end
-    end else begin
-      if(bgack_n) begin
-        tb_master = 1'b1;
-      end
-    end
+    
   endtask
 
-  function logic [15:0] memfunc(input logic [23:1] ab);
-    return (ab & 1023) << 5;
+  function automatic logic [15:0] memfunc(input logic [23:1] ab);
+    logic [7:0] hi = {ab[7:1], 1'b0};
+    logic [7:0] lo = {ab[7:1], 1'b1};
+    return {hi, lo};
   endfunction
 
   task tb_slave_access();
@@ -160,13 +148,30 @@ module tb;
     repeat (32) @(posedge clk10);
     write_reg(4'h4, 16'(24576000/16000)); // period
     repeat (32) @(posedge clk10);
-    write_reg(4'h8, 16'h0003);
+    write_reg(4'h5, 16'h0000); // format
+    repeat (32) @(posedge clk10);
+    write_reg(4'h8, 16'h0001); // start
     repeat (32) @(posedge clk10);
     for(int i = 0; i < 40000; i++) begin
-      bus_arb();
+      // bus arbitration
+      if(tb_master) begin
+        if(!br_n) begin
+          bg_n = 1'b0;
+          tb_master = 1'b0;
+          @(negedge bgack_n);
+          @(posedge clk10);
+          bg_n = 1'b1;
+        end
+      end else begin
+        if(bgack_n) begin
+          tb_master = 1'b1;
+          @(posedge clk10);
+        end
+      end
       if(!tb_master) begin
         if(!as_n) begin
           tb_slave_access();
+          wait(as_n);
         end else begin
           @(posedge clk10);
         end

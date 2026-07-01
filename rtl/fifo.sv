@@ -5,6 +5,7 @@ module fifo #(parameter LOGDEPTH=3, WIDTH=8)
    input wire rst_n,
    input wire re,
    input wire we,
+   input wire clr,
    input wire [WIDTH-1:0] d,
    output logic [WIDTH-1:0] q,
    output logic full,
@@ -30,14 +31,21 @@ module fifo #(parameter LOGDEPTH=3, WIDTH=8)
       rd_handle <= '0;
       wr_handle <= '0;
     end else begin
-      // guard against over/underflow
-      if(we && !full) begin
-        data[wr_idx] <= d;
-        wr_handle <= wr_handle + LOGDEPTH'(1);
-      end
-      if(re && !empty) begin
-        q <= data[rd_idx];
-        rd_handle <= rd_handle + LOGDEPTH'(1);
+      if(clr) begin
+        // TODO: is this sane behavior?
+        // the idea is to avoid changing the output when it might be sampled
+        // in another domain
+        wr_handle <= rd_handle;
+      end else begin
+        // guard against over/underflow
+        if(we && !full) begin
+          data[wr_idx] <= d;
+          wr_handle <= wr_handle + LOGDEPTH'(1);
+        end
+        if(re && !empty) begin
+          q <= data[rd_idx];
+          rd_handle <= rd_handle + LOGDEPTH'(1);
+        end
       end
     end
   end
