@@ -43,9 +43,13 @@ module top(input wire         clk24,
   sync #(.N(4)) rst24_sync(.clk(clk24), .d(exreset_n), .q(rst24_n));
 
   logic [23:1] cmd_addr;
-  logic [23:1] cmd_len;
+  logic [22:0] cmd_len;
   logic [15:0] cmd_rate;
-  logic cmd_vld;
+  struct packed {
+    logic fmt_loop;
+    logic fmt_unsigned;
+    logic fmt_8bit;
+  } cmd_format;
   logic biu_ack;
   logic [15:0] biu_data;
   logic biu_data_vld;
@@ -53,9 +57,26 @@ module top(input wire         clk24,
   logic [31:0] audio_r;
   logic [23:1] biu_fetch_addr;
   logic biu_addr_vld;
-  logic cmd_done;
+  logic [7:0] biu_critical;
+  logic [7:0] cmd_done;
+
+  // latch the register selector when we have a new transfer
+  logic [3:0] reg_sel;
+
+  wire clr_sel = reg_sel == 4'h9;
+
+  logic [7:0] cmd_vld;
+  wire [7:0] clr_mask = {8{clr_sel}};
+  wire [7:0] cmd_set = cmd_vld & ~clr_mask & cmd_done;
+  wire [7:0] cmd_clr = cmd_vld & clr_mask;
+  wire [7:0] cmd_vld_qual = cmd_set | cmd_clr;
 
   // TODO: move bus state machine into BIU module
+
+  // TODO: more channels
+  assign biu_critical[7:1] = '0;
+  assign cmd_done[7:1] = '0;
+
   sample_fetch #(.LOGDEPTH(4))
   sample_fetch(.clk10,
                .clk24,
@@ -63,8 +84,11 @@ module top(input wire         clk24,
                .rst24_n,
                .cmd_addr,
                .cmd_len,
-               .cmd_vld,
+               .cmd_vld(cmd_vld_qual[0]),
+               .cmd_clr(cmd_clr[0]),
                .cmd_rate,
+               .cmd_8bit(cmd_format.fmt_8bit),
+               .cmd_unsigned(cmd_format.fmt_unsigned),
                .biu_data,
                .biu_data_vld,
                .audio_l,
@@ -72,7 +96,8 @@ module top(input wire         clk24,
                .biu_fetch_addr,
                .biu_addr_vld,
                .biu_ack,
-               .cmd_done);
+               .biu_critical(biu_critical[0]),
+               .cmd_done(cmd_done[0]));
 
   i2s_tx i2s_tx(.clk24,
                 .rst24_n,
@@ -108,8 +133,6 @@ module top(input wire         clk24,
   // output management
   // simple input, tristate output
   localparam SIMPLE_IN_TRI_OUT = 6'b1010_01;
-  // simple input, simple registered output
-  localparam SIMPLE_IN_REG_OUT = 6'b0101_01;
   generate
     for(genvar i = 1; i <= $bits(ab); i++) begin
       SB_IO #(.PIN_TYPE(SIMPLE_IN_TRI_OUT))
@@ -127,38 +150,8 @@ module top(input wire         clk24,
     end
   endgenerate
 
-  // control signals driven when mastering
-  logic as_drv_n_comb, rw_drv_n_comb, lds_drv_n_comb, uds_drv_n_comb;
-
-  // AS
-  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
-  as_io (.D_OUT_0(as_drv_n_comb),
-         .PACKAGE_PIN(as_drv_n),
-         .OUTPUT_CLK(clk10),
-         .D_IN_0());
-  // RW
-  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
-  rw_io (.D_OUT_0(rw_drv_n_comb),
-         .PACKAGE_PIN(rw_drv_n),
-         .OUTPUT_CLK(clk10),
-         .D_IN_0());
-
-  // LDS
-  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
-  lds_io (.D_OUT_0(lds_drv_n_comb),
-          .PACKAGE_PIN(lds_drv_n),
-          .OUTPUT_CLK(clk10),
-          .D_IN_0());
-
-  // UDS
-  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
-  uds_io (.D_OUT_0(uds_drv_n_comb),
-          .PACKAGE_PIN(uds_drv_n),
-          .OUTPUT_CLK(clk10),
-          .D_IN_0());
-
   // we never write
-  assign rw_drv_n_comb = 1'b1;
+  assign rw_drv_n = 1'b1;
 
   // ensure we can't accidentally select ourselves via a wayward DMA
   // TODO: need to handle elsewhere as we don't observe BGACK and won't get a
@@ -175,6 +168,7 @@ module top(input wire         clk24,
                     MASTER_ADDRESS_WAIT,
                     MASTER_ADDRESS,
                     MASTER_DATA,
+                    MASTER_DATA_WAIT,
                     MASTER_DONE_WAIT,
                     MASTER_DONE}
        bus_fsm_state;
@@ -201,49 +195,28 @@ module top(input wire         clk24,
   wire card_slave_en;
   sync cs_sync_gen (.clk(clk10), .d(!as_n & cardsel), .q(card_slave_en));
 
-  // latch the register selector when we have a new transfer
-  logic [3:0] reg_sel;
-
   logic [15:0] data_out_reg;
   assign data_out = data_out_reg;
-
-  // TODO: more commands
-  logic [1:0] command;
-  assign cmd_vld = command[0];
 
   // needs to be combinational so we respond fast enough
   // TODO: may need qualification with card address select to work at 24MHz
   assign dtack_drv_n = !(!as_n && bus_fsm_state == SLAVE_WAIT0);
 
-  // bus control generation
-  always_comb begin
-    as_drv_n_comb = 1'b1;
-    lds_drv_n_comb = 1'b1;
-    uds_drv_n_comb = 1'b1;
-    case(bus_fsm_state)
-      MASTER_ADDRESS: begin
-        as_drv_n_comb = 1'b0;
-        lds_drv_n_comb = 1'b0;
-        uds_drv_n_comb = 1'b0;
-      end
-      MASTER_DATA: begin
-        as_drv_n_comb = 1'b0;
-        lds_drv_n_comb = 1'b0;
-        uds_drv_n_comb = 1'b0;
-      end
-    endcase
-  end
+  // we only access full words
+  assign lds_drv_n = as_drv_n;
+  assign uds_drv_n = as_drv_n;
 
   wire ready_to_master = !br_n & !bg_n_sync & as_n_sync & dtack_n_sync;
 
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
-      command        <= '0;
+      cmd_vld    <= '0;
       bus_fsm_state  <= IDLE;
       card_is_master <= 1'b0;
       biu_ack        <= 1'b0;
       biu_data_vld   <= 1'b0;
       br_n           <= 1'b1;
+      as_drv_n       <= 1'b1;
       bgack_n        <= 1'b1;
       xltr_oe_n      <= 1'b1;
       reg_sel        <= '0;
@@ -251,12 +224,12 @@ module top(input wire         clk24,
       // bus FSM control
       case(bus_fsm_state)
         IDLE: begin
-          command <= '0; // reset pending command
+          cmd_vld <= '0; // reset pending command
           // Disable the data bus drivers by default
           xltr_oe_n <= 1'b1;
           // If there is a fetch request, indicate we'd like control of the bus.
           // This latches until we clear it after becoming master.
-          if(biu_addr_vld) br_n <= 1'b0;
+          if(|biu_critical) br_n <= 1'b0;
           // Prioritize CPU-side access over our own sample fetches.
           if(card_slave_en) begin
             // latch the register register select
@@ -287,7 +260,7 @@ module top(input wire         clk24,
         SLAVE_READ: begin
           // no need to wait for strobes
           case(reg_sel)
-            4'h2: data_out_reg <= {15'b0, cmd_done};
+            4'h2: data_out_reg <= {8'h00, cmd_done};
             default: data_out_reg <= 16'hBEEF; // Unimplemented
           endcase
           // TODO: if for some deranged reason we want to support the atomic
@@ -300,18 +273,23 @@ module top(input wire         clk24,
           if(!lds_n | !uds_n) begin
             // register write
             case(reg_sel)
+              // per-channel
               4'h0: cmd_addr[23:16] <= data_in[7:0];  // addr hi
               4'h1: cmd_addr[15:1]  <= data_in[15:1]; // addr lo
-              4'h2: cmd_len[23:16]  <= data_in[7:0];  // sample length hi
-              4'h3: cmd_len[15:1]   <= data_in[15:1]; // sample length lo
+              4'h2: cmd_len[22:16]  <= data_in[6:0];  // sample length hi
+              4'h3: cmd_len[15:0]   <= data_in[15:0]; // sample length lo
               4'h4: cmd_rate        <= data_in;       // sample rate divider
-              4'h8: command         <= data_in[1:0];  // playback start
+              4'h5: cmd_format      <= data_in[2:0];  // sample format
+              // global
+              4'h8, 4'h9: cmd_vld   <= data_in[7:0];  // cmd set/clear
               default:;                               // do nothing
             endcase
             bus_fsm_state <= SLAVE_WAIT0;
           end
         end
         SLAVE_WAIT0: begin
+          // clear command oneshot
+          cmd_vld <= '0;
           // wait for AS deassertion
           if(as_n) begin
             // now we can deassert DTACK and end the bus cycle
@@ -341,19 +319,29 @@ module top(input wire         clk24,
           end
         end
         MASTER_ADDRESS_WAIT: begin
-          biu_ack <= 1'b1;
-          addr_out <= biu_fetch_addr;
-          biu_data_vld <= 1'b0; // clear previous valid pulse
-          bus_fsm_state <= MASTER_ADDRESS;
+          biu_data_vld <= 1'b0;
+          // TODO: channel prioritization
+          // in case our fetch got aborted after request start
+          if(!biu_addr_vld) begin
+            bus_fsm_state <= MASTER_DONE_WAIT;
+          end if(dtack_n_sync) begin
+            biu_ack <= 1'b1;
+            addr_out <= biu_fetch_addr;
+            biu_data_vld <= 1'b0; // clear previous valid pulse
+            bus_fsm_state <= MASTER_ADDRESS;
+          end
         end
         MASTER_ADDRESS: begin
           biu_ack <= 1'b0;
+          // TODO: can probably get away with shorter timing
+          as_drv_n <= 1'b0;
           bus_fsm_state <= MASTER_DATA;
         end
         MASTER_DATA: begin
           // wait for the slave to ACK the transfer
           // once that's happened, give up the bus
           if(!dtack_n_sync) begin
+            as_drv_n <= 1'b1;
             // latch the return data
             biu_data <= data_in;
             biu_data_vld <= 1'b1;
@@ -373,7 +361,6 @@ module top(input wire         clk24,
         end
         MASTER_DONE: begin
           bgack_n <= 1'b1;
-          command <= '0;
           bus_fsm_state <= IDLE;
         end
       endcase
