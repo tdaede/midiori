@@ -38,7 +38,8 @@ module top(input wire         clk24,
 
   localparam logic [23:0] BASE_ADDRESS = 24'hEAFA00;
 
-  wire rst24_n;
+  wire rst10_n, rst24_n;
+  sync #(.N(4)) rst10_sync(.clk(clk10), .d(exreset_n), .q(rst10_n));
   sync #(.N(4)) rst24_sync(.clk(clk24), .d(exreset_n), .q(rst24_n));
 
   logic [23:1] cmd_addr;
@@ -77,7 +78,9 @@ module top(input wire         clk24,
   assign cmd_done[7:1] = '0;
 
   sample_fetch #(.LOGDEPTH(4))
-  sample_fetch(.clk24,
+  sample_fetch(.clk10,
+               .clk24,
+               .rst10_n,
                .rst24_n,
                .cmd_addr,
                .cmd_len,
@@ -169,66 +172,45 @@ module top(input wire         clk24,
         MASTER_DATA,
         MASTER_DATA_WAIT,
         MASTER_DONE_WAIT,
-        MASTER_DONE}
-       bus_fsm_state;
+        MASTER_DONE} bus_fsm_state;
 
-  // Address is not CDCed so we need to qualify it on the synced AS. This also
-  // means we must wait for this to clear out after each slave access.
-  // This synchronizer must be one stage longer than the other control signal
-  // synchronizers so we know they won't miss an edge. This could be an issue on
-  // OCed 10MHz systems, where Fbus >= 0.5*Fcard
+  wire dtack_n_sync;
+  sync #(.N(2)) dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
+
+  // AS is synchronized but the bus handshake needs a delayed copy to match the
+  // DTACK timing so we can follow them together.
+  wire as_n_sync;
+  sync #(.N(2)) as_sync_gen(.clk(clk10), .d(as_n), .q(as_n_sync));
+
+  // This synchronizer must be 1 flop longer than AS/DTACK to work around a bug
+  // in the XVI's CDC: In 16MHz mode, assertion of AS may be missed until a
+  // cycle after AS, so we need to give it a cycle to arrive before we start
+  // looking at DTACK/AS.
+  wire bg_n_sync;
+  sync #(.N(3)) bg_sync_gen(.clk(clk10), .d(bg_n), .q(bg_n_sync));
+
+  // Address is not CDCed so we need to qualify it on the synched AS. There
+  // may be a way to do this with fewer delays but I have yet to find one that
+  // works. This also means we must wait for this to clear out after each slave
+  // access.
   wire card_slave_en;
-  sync #(3) cs_sync_gen (.clk(clk24), .d(!as_n & cardsel), .q(card_slave_en));
-  // need synchronized copies of LDS/UDS/RW for 24MHz domain
-  // combine LDS/UDS because we don't care about byte writes
-  wire ds24_n;
-  sync ds24_sync(.clk(clk24), .d(lds_n & uds_n), .q(ds24_n));
-  wire rw24;
-  sync rw24_sync(.clk(clk24), .d(rw), .q(rw24));
-
+  sync cs_sync_gen (.clk(clk10), .d(!as_n & cardsel), .q(card_slave_en));
 
   logic [15:0] data_out_reg;
   assign data_out = data_out_reg;
 
   // needs to be combinational so we respond fast enough
-  // TODO: will an OCed system cause issues here?
+  // TODO: may need qualification with card address select to work at 24MHz
   assign dtack_drv_n = !(!as_n && bus_fsm_state == SLAVE_WAIT0);
 
   // we only access full words
   assign lds_drv_n = as_drv_n;
   assign uds_drv_n = as_drv_n;
 
-  // Parts of bus arb must happen at bus clock to work around a Sharp oversight
-  // in CDC design described below:
+  wire ready_to_master = !br_n & !bg_n_sync & as_n_sync & dtack_n_sync;
 
-  // This synchronizer must be 1 flop longer than AS/DTACK.
-  // In XVI's 16MHz mode, assertion of AS may be missed until a cycle after BG,
-  // so we need to give it a bus clock cycle to arrive before we start looking
-  // at DTACK/AS.
-  wire bg10_n;
-  sync #(.N(3)) bg10_sync(.clk(clk10), .d(bg_n), .q(bg10_n));
-
-  // DTACK isn't synchronized at all so we need copies at both 10 and 24
-  wire dtack10_n;
-  sync #(.N(2)) dtack10_sync(.clk(clk10), .d(dtack_n), .q(dtack10_n));
-  wire dtack24_n;
-  sync #(.N(2)) dtack24_sync(.clk(clk24), .d(dtack_n), .q(dtack24_n));
-
-  // AS is already bus clock synchronized but the arb handshake needs a delayed
-  // copy to match the DTACK timing so we can follow them together.
-  wire as10_n;
-  sync #(.N(2)) as10_sync(.clk(clk10), .d(as_n), .q(as10_n));
-  wire as24_n;
-  sync #(.N(2)) as24_sync(.clk(clk24), .d(as_n), .q(as24_n));
-
-  wire ready_to_master10 = !bg10_n & as10_n & dtack10_n;
-  wire ready_to_master;
-  sync ready_to_master_sync(.clk(clk24),
-                            .d(ready_to_master10),
-                            .q(ready_to_master));
-
-  always_ff @(posedge clk24) begin
-    if(!rst24_n) begin
+  always_ff @(posedge clk10) begin
+    if(!rst10_n) begin
       cmd_vld    <= '0;
       bus_fsm_state  <= IDLE;
       card_is_master <= 1'b0;
@@ -255,11 +237,12 @@ module top(input wire         clk24,
             reg_sel <= addr_in[4:1];
             // activate the data bus drivers early
             xltr_oe_n <= 1'b0;
+            // TODO: do we need to synchronize RW?
             // Icarus has an... interesting interpretation of the spec
             // surrounding ternary assignments of enums, so we just use a
             // conditional.
             // https://github.com/steveicarus/iverilog/issues/280
-            if(rw24) bus_fsm_state <= SLAVE_READ;
+            if(rw) bus_fsm_state <= SLAVE_READ;
             else bus_fsm_state <= SLAVE_WRITE;
           end else if(ready_to_master) begin
             // We aren't allowed to deassert BR once asserted, so we go through
@@ -287,8 +270,8 @@ module top(input wire         clk24,
           bus_fsm_state <= SLAVE_WAIT0;
         end
         SLAVE_WRITE: begin
-          // wait for data strobe
-          if(!ds24_n) begin
+          // wait for at least one strobe
+          if(!lds_n | !uds_n) begin
             // register write
             case(reg_sel)
               // per-channel
@@ -309,7 +292,7 @@ module top(input wire         clk24,
           // clear command oneshot
           cmd_vld <= '0;
           // wait for AS deassertion
-          if(as24_n) begin
+          if(as_n) begin
             // now we can deassert DTACK and end the bus cycle
             xltr_oe_n <= 1'b1;
             bus_fsm_state <= SLAVE_WAIT1;
@@ -324,15 +307,14 @@ module top(input wire         clk24,
           bus_fsm_state <= IDLE;
         end
         MASTER_GRANT_WAIT: begin
-          // TODO: at 24MHz, can we guarantee that the 68K doesn't see a cycle
-          // where BR and BGACK are deasserted
-          br_n <= 1'b1;
           // wait for BG to deassert before proceeding
           // Motorola docs don't indicate this is necessary, but we get sample
           // corruption if we don't do it :-/
           // TODO: we can actually use a 1-cycle earlier version of the bg_n
           // sync chain to respond a little earlier.
-          if(!ready_to_master) begin
+          br_n <= 1'b1;
+          if(bg_n_sync) begin
+            // deassert the bus request and hold acknowledge until done
             xltr_oe_n <= 1'b0;
             bus_fsm_state <= MASTER_ADDRESS_WAIT;
           end
@@ -343,7 +325,7 @@ module top(input wire         clk24,
           // in case our fetch got aborted after request start
           if(!biu_addr_vld) begin
             bus_fsm_state <= MASTER_DONE_WAIT;
-          end if(dtack24_n) begin // previous txn must be done
+          end if(dtack_n_sync) begin
             biu_ack <= 1'b1;
             addr_out <= biu_fetch_addr;
             biu_data_vld <= 1'b0; // clear previous valid pulse
@@ -358,12 +340,12 @@ module top(input wire         clk24,
         end
         MASTER_DATA: begin
           // wait for the slave to ACK the transfer
-          if(!dtack24_n) begin
+          // once that's happened, give up the bus
+          if(!dtack_n_sync) begin
             as_drv_n <= 1'b1;
             // latch the return data
             biu_data <= data_in;
             biu_data_vld <= 1'b1;
-            // decide if we should give up the bus
             if(biu_addr_vld) begin
               bus_fsm_state <= MASTER_ADDRESS_WAIT;
             end else begin
