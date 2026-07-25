@@ -38,6 +38,8 @@ module top(input wire         clk24,
 
   localparam logic [23:0] BASE_ADDRESS = 24'hEAFA00;
 
+  localparam QUEUE_LOGDEPTH = 4;
+
   wire rst10_n, rst24_n;
   sync #(.N(4)) rst10_sync(.clk(clk10), .d(exreset_n), .q(rst10_n));
   sync #(.N(4)) rst24_sync(.clk(clk24), .d(exreset_n), .q(rst24_n));
@@ -45,16 +47,12 @@ module top(input wire         clk24,
   logic [23:1] cmd_addr;
   logic [22:0] cmd_len;
   logic [15:0] cmd_rate;
-  struct packed {
-    logic fmt_loop;
-    logic fmt_unsigned;
-    logic fmt_8bit;
-  } cmd_format;
+
   logic biu_ack;
   logic [15:0] biu_data;
   logic biu_data_vld;
-  logic [31:0] audio_l;
-  logic [31:0] audio_r;
+  wire [31:0] audio_l;
+  wire [31:0] audio_r;
   logic [23:1] biu_fetch_addr;
   logic biu_addr_vld;
   logic [7:0] biu_critical;
@@ -77,27 +75,46 @@ module top(input wire         clk24,
   assign biu_critical[7:1] = '0;
   assign cmd_done[7:1] = '0;
 
-  sample_fetch #(.LOGDEPTH(4))
+  wire popped;
+  wire [2:0] popped_idx;
+
+  sample_fetch #(.LOGDEPTH(QUEUE_LOGDEPTH))
   sample_fetch(.clk10,
-               .clk24,
                .rst10_n,
-               .rst24_n,
                .cmd_addr,
                .cmd_len,
                .cmd_vld(cmd_vld_qual[0]),
                .cmd_clr(cmd_clr[0]),
                .cmd_rate,
-               .cmd_8bit(cmd_format.fmt_8bit),
-               .cmd_unsigned(cmd_format.fmt_unsigned),
                .biu_data,
                .biu_data_vld,
-               .audio_l,
-               .audio_r,
                .biu_fetch_addr,
                .biu_addr_vld,
                .biu_ack,
                .biu_critical(biu_critical[0]),
-               .cmd_done(cmd_done[0]));
+               .fetch_done(cmd_done[0]),
+               .popped_idx(popped_idx),
+               .popped(popped));
+
+  wire cmd_rdy;
+  sample_fifo #(.LOGDEPTH(QUEUE_LOGDEPTH))
+  sample_fifo(.clk10,
+              .rst10_n,
+              .clk24,
+              .rst24_n,
+              .cmd_vld(cmd_vld[0]), // TODO: util
+              .cmd_enc(addr_in[3:1]), // TODO: util
+              .cmd_data(biu_data),
+              .cmd_chan(addr_in[6:4]), // only used for push and step
+              .cmd_rdy,
+              .audio_l(audio_l[31:16]),
+              .audio_r(audio_r[31:16]),
+              .popped_idx(popped_idx),
+              .popped(popped));
+
+  assign audio_l[15:0] = '0;
+  assign audio_r[15:0] = '0;
+
 
   i2s_tx i2s_tx(.clk24,
                 .rst24_n,
@@ -233,17 +250,21 @@ module top(input wire         clk24,
           if(|biu_critical) br_n <= 1'b0;
           // Prioritize CPU-side access over our own sample fetches.
           if(card_slave_en) begin
-            // latch the register register select
-            reg_sel <= addr_in[4:1];
-            // activate the data bus drivers early
-            xltr_oe_n <= 1'b0;
-            // TODO: do we need to synchronize RW?
-            // Icarus has an... interesting interpretation of the spec
-            // surrounding ternary assignments of enums, so we just use a
-            // conditional.
-            // https://github.com/steveicarus/iverilog/issues/280
-            if(rw) bus_fsm_state <= SLAVE_READ;
-            else bus_fsm_state <= SLAVE_WRITE;
+            // wait until channel handling logic is ready
+            // TODO: not always needed, depends on request
+            if(cmd_rdy) begin
+              // latch the register register select
+              reg_sel <= addr_in[4:1];
+              // activate the data bus drivers early
+              xltr_oe_n <= 1'b0;
+              // TODO: do we need to synchronize RW?
+              // Icarus has an... interesting interpretation of the spec
+              // surrounding ternary assignments of enums, so we just use a
+              // conditional.
+              // https://github.com/steveicarus/iverilog/issues/280
+              if(rw) bus_fsm_state <= SLAVE_READ;
+              else bus_fsm_state <= SLAVE_WRITE;
+            end
           end else if(ready_to_master) begin
             // We aren't allowed to deassert BR once asserted, so we go through
             // the arbitration sequence even if an intervening write cleared the
@@ -280,7 +301,6 @@ module top(input wire         clk24,
               4'h2: cmd_len[22:16]  <= data_in[6:0];  // sample length hi
               4'h3: cmd_len[15:0]   <= data_in[15:0]; // sample length lo
               4'h4: cmd_rate        <= data_in;       // sample rate divider
-              4'h5: cmd_format      <= data_in[2:0];  // sample format
               // global
               4'h8, 4'h9: cmd_vld   <= data_in[7:0];  // cmd set/clear
               default:;                               // do nothing
