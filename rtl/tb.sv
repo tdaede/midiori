@@ -90,10 +90,6 @@ module tb;
     @(posedge clk10);
   endtask
 
-  task bus_arb();
-    
-  endtask
-
   function automatic logic [15:0] memfunc(input logic [23:1] ab);
     logic [7:0] hi = {ab[7:1], 1'b0};
     logic [7:0] lo = {ab[7:1], 1'b1};

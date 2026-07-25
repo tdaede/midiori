@@ -16,7 +16,7 @@ module i2s_tx(input wire clk24, // assumes 24.576MHz
   logic [8:0] i2scnt;
 
   // latch new values on first BICK cycle of LRCK low phase
-  wire latch_new = !i2scnt[8:3];
+  wire latch_new = ~|i2scnt[8:3];
   // impending negedge of bick
   wire bick_en = &i2scnt[2:0];
 
