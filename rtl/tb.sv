@@ -181,8 +181,11 @@ module tb;
   end
 
   initial forever begin
-    #6 clk10 = ~clk10;
-    #10 clk24 = ~clk24;
+    #10 clk10 = ~clk10;
+  end
+
+  initial forever begin
+    #6 clk24 = ~clk24;
   end
 
   int cycle_count;
