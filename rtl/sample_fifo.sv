@@ -1,0 +1,320 @@
+`default_nettype none
+
+
+// TODO: move
+`define CMD_PUSH 3'h0
+`define CMD_STOP 3'h2
+`define CMD_PLAY 3'h1
+`define CMD_STEP 3'h3
+`define CMD_VOL  3'h4
+
+// sample FIFO and associated control logic + CDC
+module sample_fifo
+  #(parameter LOGDEPTH = 4)
+  (input wire clk10,
+   input wire rst10_n,
+   input wire clk24,
+   input wire rst24_n,
+   input wire cmd_vld,
+   input wire [2:0] cmd_enc,
+   input wire [15:0] cmd_data,
+   input wire [2:0] cmd_chan, // only used for push and step
+   output wire cmd_rdy,
+   output wire [15:0] audio_l,
+   output wire [15:0] audio_r,
+   output wire [2:0] popped_idx,
+   output wire popped);
+
+  // TODO: is 3 cycles too slow for an OCed system?
+  wire cmd_vld_early24;
+  toggle_sync cmd_vld_sync(.clksrc(clk10),
+                           .clkdst(clk24),
+                           .rstsrc_n(rst10_n),
+                           .d(cmd_vld),
+                           .q(cmd_vld_early24));
+
+  // this flop serves 2 purposes:
+  // 1: give the command parameters a cycle to latch
+  // 2: act as a pending bit since the channel output logic may not immediately
+  //    service the command
+  // BIU must ensure that the last command was ACKed before it sends another
+  // TODO: there is currently no feedback mechanism for this.
+  wire cmd_pend24;
+  wire cmd_ack24;
+  dff cmd_pend_ff(.clk(clk24),
+                  .rst_n(rst24_n),
+                  .en(cmd_vld_early24 | cmd_ack24),
+                  .d(cmd_vld_early24 & ~cmd_ack24),
+                  .q(cmd_pend24));
+
+  // decode the commands for later convenience
+  wire cmd_push24 = cmd_pend24 && cmd_enc24 == `CMD_PUSH;
+  wire cmd_stop24 = cmd_pend24 && cmd_enc24 == `CMD_STOP;
+  wire cmd_play24 = cmd_pend24 && cmd_enc24 == `CMD_PLAY;
+  wire cmd_step24 = cmd_pend24 && cmd_enc24 == `CMD_STEP;
+  wire cmd_vol24  = cmd_pend24 && cmd_enc24 == `CMD_VOL;
+
+  // latch the command encoding, it's used for control and we need it
+  // synchronous at 24MHz
+  wire [2:0] cmd_enc24;
+  dff #(3) cmd24_ff(.clk(clk24),
+                    .rst_n(rst24_n),
+                    .en(cmd_vld_early24),
+                    .d(cmd_enc),
+                    .q(cmd_enc24));
+
+  // same note as above but for command channel index
+  wire [2:0] cmd_chan24;
+  dff #(3)
+  chan24_ff(.clk(clk24),
+            .rst_n(rst24_n),
+            .en(cmd_vld_early24),
+            .d(cmd_chan),
+            .q(cmd_chan24));
+
+  // and the data itself
+  // TODO: this is used for control in a few cases so it needs to be latched
+  // It would be cool if we could get rid of the flops in the BIU to save area
+  wire [15:0] cmd_data24;
+  dff #(16)
+  data24_ff(.clk(clk24),
+            .rst_n(rst24_n),
+            .en(cmd_vld_early24),
+            .d(cmd_data),
+            .q(cmd_data24));
+
+  // Return status to BIU. It's okay if this takes a few cycles since we're
+  // faster than the BIU can accept another command.
+  sync status_sync(.clk(clk10),
+                   .d(~cmd_pend24),
+                   .q(cmd_rdy));
+
+  // round-robin all 8 channels
+  // at 24MHz, our 48KHz output gives 512 cycles per sample, so 512/8->64 cycles
+  // per channel
+  logic [8:0] slot_count;
+  dff #(9) slot_count_dff(.clk(clk24),
+                          .rst_n(rst24_n),
+                          .en(1'b1),
+                          .d(slot_count + 9'd1),
+                          .q(slot_count));
+
+  // divide slot count into channel number and processing phase
+  wire [2:0] slot_chan = slot_count[8:6];
+  wire [5:0] slot_phase = slot_count[5:0];
+
+  // control vectors
+  // easier to debug when everything is in a vector vs single signal in generate
+  wire [7:0] period_update_vec;
+  logic [7:0] sam_en;
+  wire [7:0] lowbyte;
+  wire [7:0] fifo_pop;
+  wire [7:0] fifo_push;
+  wire [7:0] fifo_clr;
+  wire [7:0] fifo_empty;
+  wire [15:0] fifo_q;
+  wire [7:0][3:0] rd_index;
+  wire [7:0][3:0] wr_index;
+
+  assign fifo_push = {8{cmd_push24}} & (8'd1 << cmd_chan24);
+
+  // FIFO backing RAM shared by all 8 channels
+  ram256x16 fifo_ram(.rclk(clk24),
+                     .re(1'b1),
+                     .raddr({1'b0, slot_chan, rd_index[slot_chan]}),
+                     .rdata(fifo_q),
+                     .we(cmd_push24),
+                     .wclk(clk24),
+                     .waddr({1'b0, cmd_chan24, wr_index[cmd_chan24]}),
+                     .wdata(cmd_data24));
+
+  wire sample_req;
+
+  wire [7:0] chan_stop = cmd_stop24 ? cmd_data[7:0] : '0;
+  wire [7:0] chan_play = cmd_play24 ? cmd_data[7:0] : '0;
+
+  // stopping a channel immediately drains its FIFO
+  assign fifo_clr = chan_stop;
+
+  // channel enable status
+  wire [7:0] chan_en;
+  // storage needs per-channel write enable so we want a flop array
+  wire [7:0] en_update = chan_play | chan_stop;
+  wire [7:0] chan_en_next = cmd_play24 ? chan_play : ~chan_stop;
+  generate
+    for(genvar i = 0; i < 8; i++) begin
+      dff chan_en_ff(.clk(clk24),
+                     .rst_n(rst24_n),
+                     .en(en_update[i]),
+                     .d(chan_en_next[i]),
+                     .q(chan_en[i]));
+
+      // 8-bit samples require toggling the byte lane on every fetch
+      // TODO: double check the FIFO empty case
+      wire lowbyte_update = fifo_clr[i] | (chan_req[i] & ~fifo_empty[i]);
+      // fifo_clr always resets lane, else we just toggle
+      wire next_lowbyte = ~fifo_clr[i] & ~lowbyte[i];
+      dff lowbyte_dff(.clk(clk24),
+                      .rst_n(rst24_n),
+                      .en(lowbyte_update),
+                      .d(next_lowbyte),
+                      .q(lowbyte[i]));
+
+    end
+  endgenerate
+
+  // Pop from the FIFO if we're in 16-bit mode, or if we just consumed the
+  // low byte of the current word in 8-bit mode.
+  // Disabled channels are empty so no need to separately handle that case.
+  // TODO: mode select
+  wire [7:0] fmt_8bit = '0;
+  wire [7:0] chan_mask = 8'h1 << slot_chan;
+  wire [7:0] chan_req = sample_req ? chan_mask : '0;
+  wire [7:0] pop_req = chan_req & (~fmt_8bit | lowbyte);
+  assign fifo_pop = pop_req & ~fifo_empty;
+  generate
+    for(genvar i = 0; i < 8; i++) begin
+      fifo_ctrl #(.LOGDEPTH(LOGDEPTH))
+      fifo_ctrl (.clk(clk24),
+                 .rst_n(rst24_n),
+                 .rd_idx(rd_index[i]),
+                 .wr_idx(wr_index[i]),
+                 .empty(fifo_empty[i]),
+                 .push(fifo_push[i]),
+                 .pop(fifo_pop[i]),
+                 .clr(fifo_clr[i]));
+    end
+  endgenerate
+
+  wire any_pop_req = |pop_req;
+  // latch empty status so we can send 0s instead of garbage
+  wire empty_pop;
+  dff empty_dff(.clk(clk24),
+                .rst_n(rst24_n),
+                .en(any_pop_req),
+                .d(fifo_empty[slot_chan]),
+                .q(empty_pop));
+
+  // tell the BIU that we popped
+  wire popped_early;
+  toggle_sync popped_sync(.clksrc(clk24),
+                          .clkdst(clk10),
+                          .rstsrc_n(rst24_n),
+                          .d(any_pop_req),
+                          .q(popped_early));
+  dff popped_ff(.clk(clk10),
+                .rst_n(rst10_n),
+                .en(1'b1),
+                .d(popped_early),
+                .q(popped));
+  dff #(3) popped_idx_ff(.clk(clk10),
+                         .rst_n(rst10_n),
+                         .en(popped_early),
+                         .d(slot_chan),
+                         .q(popped_idx));
+
+  // select the output data
+  // TODO: more formats
+  wire [7:0] sam8b = lowbyte[slot_chan] ? fifo_q[7:0] : fifo_q[15:8];
+  wire [15:0] sample_raw = (fmt_8bit[slot_chan]) ?
+              {(sam8b ^ 8'h80), 8'h0} : fifo_q;
+  wire [15:0] sample = empty_pop ? '0 : sample_raw;
+
+  // host can write to parameter RAM
+  // First 3 cycles are needed for internal functions so we wait until after.
+  // The first cycle does not perform a write, but blocking it avoids the
+  // chance of a read address collision. Blocking fourth makes logic smaller.
+  wire param_write_cmd = cmd_step24 | cmd_vol24;
+  wire host_write_en = param_write_cmd && slot_phase >= 6'd4;
+  wire count_write_en = slot_phase == 6'd2;
+  wire param_we = host_write_en | count_write_en;
+
+  // TODO: enum + case?
+  // 1 cycle in clk24
+  assign cmd_ack24 = ((cmd_step24 & host_write_en) |
+                      (cmd_vol24 & host_write_en) |
+                      cmd_push24 |
+                      cmd_stop24 |
+                      cmd_play24);
+
+  wire [15:0] param_writeback;
+  wire [15:0] param_wdata = host_write_en ? cmd_data24 : param_writeback;
+
+  // RAM is just step, count, vol so we waste most of the RAM
+  wire [7:0] param_raddr = {3'd0, slot_chan, slot_phase[1:0]};
+
+  wire [2:0] param_wchan = host_write_en ? cmd_chan24 : slot_chan;
+  // self-write always hits slot 1 (count)
+  // host can write step or vol but not count
+  // TODO: FIFO clear should reset phase; count should not run until
+  // valid data is present in the FIFO
+  wire [1:0] param_widx = host_write_en ? {cmd_step24, 1'b0} : 2'd1;
+  wire [7:0] param_waddr = {3'd0, param_wchan, param_widx};
+
+  wire [15:0] param_rdata;
+  ram256x16 param_ram(.rclk(clk24),
+                      .re(1'b1),
+                      .raddr(param_raddr),
+                      .rdata(param_rdata),
+                      .wclk(clk24),
+                      .we(param_we),
+                      .waddr(param_waddr),
+                      .wdata(param_wdata));
+
+  // need to latch step since the RAM output flop is used for count
+  wire latch_step = slot_phase == 6'd1;
+  wire [11:0] step;
+  dff #(12) step_dff(.clk(clk24),
+                     .rst_n(rst24_n),
+                     .en(latch_step),
+                     .d(param_rdata[11:0]),
+                     .q(step));
+
+  // TODO: we can axe this latch with a change to the mixer
+  wire latch_volume = slot_phase == 6'd3;
+  wire [8:0] volume;
+  dff #(9)
+  volume_dff(.clk(clk24),
+             .rst_n(rst24_n),
+             .en(latch_volume),
+             .d(param_rdata[8:0]),
+             .q(volume));
+
+  wire [12:0] counter = {1'b0, param_rdata[11:0]};
+  // always add 1 since a step of 0 is useless and Cin is free
+  wire [12:0] counter_inc = counter + {1'b0, step} + 13'd1;
+
+  // carry out -> need sample
+  wire expired = counter_inc[12];
+  wire [11:0] next_counter = counter_inc[11:0];
+  assign param_writeback = {4'd0, next_counter};
+  // single cycle pulse, counter input only valid on cycle 2
+  assign sample_req = expired && slot_phase == 6'd2;
+
+  // volume and mixing
+  wire mix_clr = slot_count == '1; // clear when counter is about to wrap
+  wire mix_start = slot_phase == 6'd3; // sample request on 2 means data on 3
+  wire [15:0] mix;
+  wire mix_done;
+  sample_mix sample_mix(.clk(clk24),
+                        .clr(mix_clr),
+                        .start(mix_start),
+                        .sample_in(sample),
+                        .volume(volume),
+                        .sample_out(mix),
+                        .done(mix_done));
+
+  // we can avoid the need for this staging flop if we synchronize the
+  // I2S output stage with our audio generation
+  wire [15:0] audio_out;
+  dff #(16) audio_out_dff(.clk(clk24),
+                          .rst_n(rst24_n),
+                          .en(mix_clr),
+                          .d(mix),
+                          .q(audio_out));
+  // TODO: stereo
+  assign audio_l = audio_out;
+  assign audio_r = audio_out;
+endmodule
+
+`default_nettype wire
