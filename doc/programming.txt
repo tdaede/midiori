@@ -1,0 +1,68 @@
+MIDIORI PCM MEMORY MAP (relative to card base)
+All registers are one word (2 bytes) in size.
+Only perform word-size access.
+
+Read:
+--------------------------
+0x100: Channel active mask
+
+==========================
+
+Write:
+channel n regs:
+--------------------------
+fetch control
+--------------------------
+n*0x20 + 0x00: A addr high
+n*0x20 + 0x02: A addr low
+n*0x20 + 0x04: A length high + loop control
+n*0x20 + 0x06: A length low
+
+n*0x20 + 0x08: B addr high
+n*0x20 + 0x0A: B addr low
+n*0x20 + 0x0C: B length high + loop control
+n*0x20 + 0x0E: B length low
+--------------------------
+playback control
+--------------------------
+n*0x20 + 0x10: step (12 bits)
+n*0x20 + 0x12: volume L (9 bits)
+n*0x20 + 0x14: volume R (9 bits)
+n*0x20 + 0x16: format (see below)
+n*0x20 + 0x18: raw FIFO data (exposed for Mercury compatibility mode)
+
+global regs:
+---------------------------
+0x200: channel stop mask
+0x202: channel start mask
+
+===========================
+
+Per-channel access:
+bit 31 of length indicates that playback should continue after the current
+section completes. bit 30 indicates which parameters should play next (0=A, 1=B)
+LSB of address/length may be specified for 8-bit/ADPCM samples, but must be 0
+for 16-bit samples.
+
+Sample step:
+At each 48KHz timestep, add step+1 to the channel's step counter (12-bits). If
+it wraps, fetch a new sample from the FIFO. For non-16-bit modes, this may not
+actually pop a sample from the FIFO since each word contains multiple samples.
+
+Sample volume:
+9-bit. MSB indicates no attenuation, low 8 are ignored. If clear, low 8 are
+used as unsigned fractional multiplier for sample output.
+
+Sample format register:
+bits 1:0: 0=16-bit, 1=8-bit, 2=OKI
+bit 2: 0=signed 1=unsigned (must be 0 in OKI mode)
+
+Access rules:
+Step and volume may be changed when playback is active.
+No other per-channel registers may be programmed while the channel is active.
+
+Global register access:
+0x100: Any channel whose bit is 1 will be stopped. 0 ignored.
+0x102: The same but for start. Do not start an active channel.
+
+Disabling a channel will clear its FIFO.
