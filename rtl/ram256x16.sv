@@ -12,6 +12,11 @@ module ram256x16(input wire rclk,
   (* ram_style = "block" *)
   logic [15:0] mem [256];
 
+  // simulation initialization
+  initial begin
+    for(int i = 0; i < 256; i++) mem[i] = '0;
+  end
+
   always_ff @(posedge rclk) begin
     if(re) rdata <= mem[raddr];
   end

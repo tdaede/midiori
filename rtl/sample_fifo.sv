@@ -1,12 +1,6 @@
 `default_nettype none
 
-
-// TODO: move
-`define CMD_PUSH 3'h0
-`define CMD_STOP 3'h2
-`define CMD_PLAY 3'h1
-`define CMD_STEP 3'h3
-`define CMD_VOL  3'h4
+`include "commands.svh"
 
 // sample FIFO and associated control logic + CDC
 module sample_fifo
@@ -47,13 +41,6 @@ module sample_fifo
                   .d(cmd_vld_early24 & ~cmd_ack24),
                   .q(cmd_pend24));
 
-  // decode the commands for later convenience
-  wire cmd_push24 = cmd_pend24 && cmd_enc24 == `CMD_PUSH;
-  wire cmd_stop24 = cmd_pend24 && cmd_enc24 == `CMD_STOP;
-  wire cmd_play24 = cmd_pend24 && cmd_enc24 == `CMD_PLAY;
-  wire cmd_step24 = cmd_pend24 && cmd_enc24 == `CMD_STEP;
-  wire cmd_vol24  = cmd_pend24 && cmd_enc24 == `CMD_VOL;
-
   // latch the command encoding, it's used for control and we need it
   // synchronous at 24MHz
   wire [2:0] cmd_enc24;
@@ -62,6 +49,13 @@ module sample_fifo
                     .en(cmd_vld_early24),
                     .d(cmd_enc),
                     .q(cmd_enc24));
+
+  // decode the commands for later convenience
+  wire cmd_push24 = cmd_pend24 && cmd_enc24 == `CMD_PUSH;
+  wire cmd_stop24 = cmd_pend24 && cmd_enc24 == `CMD_STOP;
+  wire cmd_play24 = cmd_pend24 && cmd_enc24 == `CMD_PLAY;
+  wire cmd_step24 = cmd_pend24 && cmd_enc24 == `CMD_STEP;
+  wire cmd_vol24  = cmd_pend24 && cmd_enc24 == `CMD_VOL;
 
   // same note as above but for command channel index
   wire [2:0] cmd_chan24;
@@ -85,6 +79,7 @@ module sample_fifo
 
   // Return status to BIU. It's okay if this takes a few cycles since we're
   // faster than the BIU can accept another command.
+  // TODO: this is dumb, we should just stick the status bit in 10MHz land
   sync status_sync(.clk(clk10),
                    .d(~cmd_pend24),
                    .q(cmd_rdy));
@@ -118,9 +113,12 @@ module sample_fifo
 
   assign fifo_push = {8{cmd_push24}} & (8'd1 << cmd_chan24);
 
+  wire sample_req;
   // FIFO backing RAM shared by all 8 channels
+  // the read enable is there to prevent the potential for an address conflict,
+  // which is only possible when the FIFO is empty
   ram256x16 fifo_ram(.rclk(clk24),
-                     .re(1'b1),
+                     .re(sample_req & ~fifo_empty[slot_chan]),
                      .raddr({1'b0, slot_chan, rd_index[slot_chan]}),
                      .rdata(fifo_q),
                      .we(cmd_push24),
@@ -128,7 +126,6 @@ module sample_fifo
                      .waddr({1'b0, cmd_chan24, wr_index[cmd_chan24]}),
                      .wdata(cmd_data24));
 
-  wire sample_req;
 
   wire [7:0] chan_stop = cmd_stop24 ? cmd_data[7:0] : '0;
   wire [7:0] chan_play = cmd_play24 ? cmd_data[7:0] : '0;
@@ -141,6 +138,8 @@ module sample_fifo
   // storage needs per-channel write enable so we want a flop array
   wire [7:0] en_update = chan_play | chan_stop;
   wire [7:0] chan_en_next = cmd_play24 ? chan_play : ~chan_stop;
+  wire [7:0] chan_mask = 8'h1 << slot_chan;
+  wire [7:0] chan_req = sample_req ? chan_mask : '0;
   generate
     for(genvar i = 0; i < 8; i++) begin
       dff chan_en_ff(.clk(clk24),
@@ -168,8 +167,6 @@ module sample_fifo
   // Disabled channels are empty so no need to separately handle that case.
   // TODO: mode select
   wire [7:0] fmt_8bit = '0;
-  wire [7:0] chan_mask = 8'h1 << slot_chan;
-  wire [7:0] chan_req = sample_req ? chan_mask : '0;
   wire [7:0] pop_req = chan_req & (~fmt_8bit | lowbyte);
   assign fifo_pop = pop_req & ~fifo_empty;
   generate
@@ -248,7 +245,7 @@ module sample_fifo
   // host can write step or vol but not count
   // TODO: FIFO clear should reset phase; count should not run until
   // valid data is present in the FIFO
-  wire [1:0] param_widx = host_write_en ? {cmd_step24, 1'b0} : 2'd1;
+  wire [1:0] param_widx = host_write_en ? {~cmd_step24, 1'b0} : 2'd1;
   wire [7:0] param_waddr = {3'd0, param_wchan, param_widx};
 
   wire [15:0] param_rdata;
@@ -270,16 +267,6 @@ module sample_fifo
                      .d(param_rdata[11:0]),
                      .q(step));
 
-  // TODO: we can axe this latch with a change to the mixer
-  wire latch_volume = slot_phase == 6'd3;
-  wire [8:0] volume;
-  dff #(9)
-  volume_dff(.clk(clk24),
-             .rst_n(rst24_n),
-             .en(latch_volume),
-             .d(param_rdata[8:0]),
-             .q(volume));
-
   wire [12:0] counter = {1'b0, param_rdata[11:0]};
   // always add 1 since a step of 0 is useless and Cin is free
   wire [12:0] counter_inc = counter + {1'b0, step} + 13'd1;
@@ -288,7 +275,7 @@ module sample_fifo
   wire expired = counter_inc[12];
   wire [11:0] next_counter = counter_inc[11:0];
   assign param_writeback = {4'd0, next_counter};
-  // single cycle pulse, counter input only valid on cycle 2
+  // single cycle pulse, counter input only valid on cycle 3
   assign sample_req = expired && slot_phase == 6'd2;
 
   // volume and mixing
@@ -300,7 +287,7 @@ module sample_fifo
                         .clr(mix_clr),
                         .start(mix_start),
                         .sample_in(sample),
-                        .volume(volume),
+                        .volume(param_rdata[8:0]),
                         .sample_out(mix),
                         .done(mix_done));
 
