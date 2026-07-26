@@ -55,8 +55,8 @@ module top(input wire         clk24,
   logic biu_ack;
   logic [15:0] biu_data;
   logic biu_data_vld;
-  wire [31:0] audio_l;
-  wire [31:0] audio_r;
+  wire [15:0] audio_l;
+  wire [15:0] audio_r;
   logic [23:1] biu_fetch_addr;
   logic biu_addr_vld;
   logic [7:0] biu_critical;
@@ -128,14 +128,10 @@ module top(input wire         clk24,
               .cmd_data(biu_data),
               .cmd_chan,
               .cmd_rdy,
-              .audio_l(audio_l[31:16]),
-              .audio_r(audio_r[31:16]),
+              .audio_l,
+              .audio_r,
               .popped_idx(popped_idx),
               .popped(popped));
-
-  assign audio_l[15:0] = '0;
-  assign audio_r[15:0] = '0;
-
 
   i2s_tx i2s_tx(.clk24,
                 .rst24_n,
@@ -144,7 +140,8 @@ module top(input wire         clk24,
                 .smute,
                 .bick,
                 .sdti,
-                .lrck);
+                .lrck,
+                .sample());
 
   assign irq2_n = 1'b1;
   assign irq4_n = 1'b1;
