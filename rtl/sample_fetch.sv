@@ -6,7 +6,6 @@ module sample_fetch
    input wire rst10_n,
    input wire [23:1] cmd_addr,
    input wire [22:0] cmd_len,
-   input wire [15:0] cmd_rate,
    input wire cmd_clr,
    input wire cmd_vld,
    input wire biu_ack,
@@ -25,8 +24,7 @@ module sample_fetch
 
   assign biu_fetch_addr = fetch_addr;
 
-  // TODO: might be able to get rid of this with a FIFO redesign
-  logic [LOGDEPTH:0] credits;
+  logic [LOGDEPTH-1:0] credits;
   wire cmd_clr_vld = cmd_vld & cmd_clr;
 
   always @(posedge clk10) begin
@@ -35,14 +33,14 @@ module sample_fetch
       else $fatal;
 `endif
     if(!rst10_n) begin
-      credits <= 2**LOGDEPTH;
+      credits <= 2**LOGDEPTH - 1;
     end else begin
       if(cmd_clr_vld) begin
         // A pop could occur on the same cycle as the CPU tries to clear
         // the FIFO, so we need to ensure the clear takes priority.
         // A push cannot appear during a clear because the CPU is off the
         // bus during BIU activity.
-        credits <= 2**LOGDEPTH;
+        credits <= 2**LOGDEPTH - 1;
       end else begin
         if(biu_ack && !popped) begin
           credits <= credits - LOGDEPTH'(1);

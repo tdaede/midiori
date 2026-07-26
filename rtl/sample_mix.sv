@@ -22,20 +22,21 @@ module sample_mix(input wire clk,
       mix <= '0;
     end
     if(start) begin
-      seq <= 4'd7;
+      seq <= 4'd8;
       vs <= volume[7:0];
       acc <= volume[8] ? ext : '0;
     end
-    if(!seq[3]) begin
-      seq <= seq - 4'b1;
+    if(seq <= 4'h8) begin
+      seq <= seq - 4'h1;
       acc <= {acc[22:0], 1'b0} + (vs[7] ? ext : '0);
       vs <= {vs[7:1], 1'b0};
-    end else begin
-      case(sum[16:15])
-        2'b00, 2'b11: mix <= sum[15:0];
-        2'b10: mix <= 16'h8000;
-        2'b01: mix <= 16'h7FFF;
-      endcase
+      if(seq == 4'h0) begin
+        case(sum[16:15])
+          2'b00, 2'b11: mix <= sum[15:0];
+          2'b10: mix <= 16'h8000;
+          2'b01: mix <= 16'h7FFF;
+        endcase
+      end
     end
   end
 endmodule

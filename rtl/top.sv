@@ -1,5 +1,7 @@
 `default_nettype none
 
+`include "commands.svh"
+
 module top(input wire         clk24,
            input wire         clk16,
            input wire         clk10,
@@ -40,13 +42,15 @@ module top(input wire         clk24,
 
   localparam QUEUE_LOGDEPTH = 4;
 
+  logic [$bits(ab):1] addr_out, addr_in;
+  logic [$bits(db)-1:0] data_out, data_in;
+
   wire rst10_n, rst24_n;
   sync #(.N(4)) rst10_sync(.clk(clk10), .d(exreset_n), .q(rst10_n));
   sync #(.N(4)) rst24_sync(.clk(clk24), .d(exreset_n), .q(rst24_n));
 
   logic [23:1] cmd_addr;
   logic [22:0] cmd_len;
-  logic [15:0] cmd_rate;
 
   logic biu_ack;
   logic [15:0] biu_data;
@@ -59,15 +63,18 @@ module top(input wire         clk24,
   logic [7:0] cmd_done;
 
   // latch the register selector when we have a new transfer
-  logic [3:0] reg_sel;
+  logic [7:0] reg_sel;
 
-  wire clr_sel = reg_sel == 4'h9;
+  wire clr_sel = reg_sel == 8'h80;
 
-  logic [7:0] cmd_vld;
+  logic cmd_vld;
+  logic [7:0] cmd_start;
+  // TODO: this needs to mux DMA channel selector
+  wire [2:0] cmd_chan = reg_sel[6:4];
   wire [7:0] clr_mask = {8{clr_sel}};
-  wire [7:0] cmd_set = cmd_vld & ~clr_mask & cmd_done;
-  wire [7:0] cmd_clr = cmd_vld & clr_mask;
-  wire [7:0] cmd_vld_qual = cmd_set | cmd_clr;
+  wire [7:0] cmd_set = cmd_start & ~clr_mask & cmd_done;
+  wire [7:0] cmd_clr = cmd_start & clr_mask;
+  wire [7:0] cmd_start_qual = cmd_set | cmd_clr;
 
   // TODO: move bus state machine into BIU module
 
@@ -75,17 +82,31 @@ module top(input wire         clk24,
   assign biu_critical[7:1] = '0;
   assign cmd_done[7:1] = '0;
 
+  enum {IDLE,
+        SLAVE_READ,
+        SLAVE_WRITE,
+        SLAVE_WAIT0,
+        SLAVE_WAIT1,
+        SLAVE_WAIT2,
+        MASTER_GRANT_WAIT,
+        MASTER_ADDRESS_WAIT,
+        MASTER_ADDRESS,
+        MASTER_DATA,
+        MASTER_DATA_WAIT,
+        MASTER_DONE_WAIT,
+        MASTER_DONE} bus_fsm_state;
+
   wire popped;
   wire [2:0] popped_idx;
+  logic [2:0] cmd_enc;
 
   sample_fetch #(.LOGDEPTH(QUEUE_LOGDEPTH))
   sample_fetch(.clk10,
                .rst10_n,
                .cmd_addr,
                .cmd_len,
-               .cmd_vld(cmd_vld_qual[0]),
+               .cmd_vld(cmd_start_qual[0]),
                .cmd_clr(cmd_clr[0]),
-               .cmd_rate,
                .biu_data,
                .biu_data_vld,
                .biu_fetch_addr,
@@ -102,10 +123,10 @@ module top(input wire         clk24,
               .rst10_n,
               .clk24,
               .rst24_n,
-              .cmd_vld(cmd_vld[0]), // TODO: util
-              .cmd_enc(addr_in[3:1]), // TODO: util
+              .cmd_vld,
+              .cmd_enc,
               .cmd_data(biu_data),
-              .cmd_chan(addr_in[6:4]), // only used for push and step
+              .cmd_chan,
               .cmd_rdy,
               .audio_l(audio_l[31:16]),
               .audio_r(audio_r[31:16]),
@@ -124,9 +145,6 @@ module top(input wire         clk24,
                 .bick,
                 .sdti,
                 .lrck);
-
-  logic [$bits(ab):1] addr_out, addr_in;
-  logic [$bits(db)-1:0] data_out, data_in;
 
   assign irq2_n = 1'b1;
   assign irq4_n = 1'b1;
@@ -175,21 +193,36 @@ module top(input wire         clk24,
   // ensure we can't accidentally select ourselves via a wayward DMA
   // TODO: need to handle elsewhere as we don't observe BGACK and won't get a
   // timeout failure
-  wire cardsel = !card_is_master && addr_in[23:5] == BASE_ADDRESS[23:5];
+  wire cardsel = !card_is_master && addr_in[23:9] == BASE_ADDRESS[23:9];
 
-  enum {IDLE,
-        SLAVE_READ,
-        SLAVE_WRITE,
-        SLAVE_WAIT0,
-        SLAVE_WAIT1,
-        SLAVE_WAIT2,
-        MASTER_GRANT_WAIT,
-        MASTER_ADDRESS_WAIT,
-        MASTER_ADDRESS,
-        MASTER_DATA,
-        MASTER_DATA_WAIT,
-        MASTER_DONE_WAIT,
-        MASTER_DONE} bus_fsm_state;
+  // 1 cycle pulse for command valid
+  logic write_pulse;
+  // command encoding
+  wire global_cmd = reg_sel[7];
+  wire backend_cmd = ~global_cmd & reg_sel[3];
+  wire frontend_cmd = ~global_cmd & ~reg_sel[3];
+  wire [2:0] cmd_sel = reg_sel[2:0];
+  assign cmd_vld = (write_pulse & backend_cmd) | biu_data_vld;
+  always_comb begin
+    cmd_enc = 'x;
+    if(global_cmd) begin
+      case(cmd_sel)
+        3'h0: cmd_enc = `CMD_STOP;
+        3'h1: cmd_enc = `CMD_PLAY;
+        default:; // unused
+      endcase
+    end else if(backend_cmd) begin
+      // TODO: frontend will go through this interface as well
+      case(cmd_sel)
+        3'h0: cmd_enc = `CMD_STEP;
+        3'h1: cmd_enc = `CMD_VOL; // TODO: actually left
+        3'h2: ; // TODO: actually right
+        3'h3: cmd_enc = `CMD_FORM;
+        3'h4: cmd_enc = `CMD_PUSH;
+        default:; // unused
+      endcase
+    end
+  end
 
   wire dtack_n_sync;
   sync #(.N(2)) dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
@@ -228,7 +261,8 @@ module top(input wire         clk24,
 
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
-      cmd_vld    <= '0;
+      cmd_start      <= '0;
+      write_pulse    <= '0;
       bus_fsm_state  <= IDLE;
       card_is_master <= 1'b0;
       biu_ack        <= 1'b0;
@@ -242,7 +276,7 @@ module top(input wire         clk24,
       // bus FSM control
       case(bus_fsm_state)
         IDLE: begin
-          cmd_vld <= '0; // reset pending command
+          cmd_start <= '0; // reset pending command
           // Disable the data bus drivers by default
           xltr_oe_n <= 1'b1;
           // If there is a fetch request, indicate we'd like control of the bus.
@@ -254,7 +288,7 @@ module top(input wire         clk24,
             // TODO: not always needed, depends on request
             if(cmd_rdy) begin
               // latch the register register select
-              reg_sel <= addr_in[4:1];
+              reg_sel <= addr_in[8:1];
               // activate the data bus drivers early
               xltr_oe_n <= 1'b0;
               // TODO: do we need to synchronize RW?
@@ -282,7 +316,7 @@ module top(input wire         clk24,
         SLAVE_READ: begin
           // no need to wait for strobes
           case(reg_sel)
-            4'h2: data_out_reg <= {8'h00, cmd_done};
+            8'h2: data_out_reg <= {8'h00, cmd_done};
             default: data_out_reg <= 16'hBEEF; // Unimplemented
           endcase
           // TODO: if for some deranged reason we want to support the atomic
@@ -294,23 +328,25 @@ module top(input wire         clk24,
           // wait for at least one strobe
           if(!lds_n | !uds_n) begin
             // register write
+            biu_data <= data_in;
             case(reg_sel)
               // per-channel
-              4'h0: cmd_addr[23:16] <= data_in[7:0];  // addr hi
-              4'h1: cmd_addr[15:1]  <= data_in[15:1]; // addr lo
-              4'h2: cmd_len[22:16]  <= data_in[6:0];  // sample length hi
-              4'h3: cmd_len[15:0]   <= data_in[15:0]; // sample length lo
-              4'h4: cmd_rate        <= data_in;       // sample rate divider
+              8'h0: cmd_addr[23:16] <= data_in[7:0];  // addr hi
+              8'h1: cmd_addr[15:1]  <= data_in[15:1]; // addr lo
+              8'h2: cmd_len[22:16]  <= data_in[6:0];  // sample length hi
+              8'h3: cmd_len[15:0]   <= data_in[15:0]; // sample length lo
               // global
-              4'h8, 4'h9: cmd_vld   <= data_in[7:0];  // cmd set/clear
+              8'h80, 8'h81: cmd_start   <= data_in[7:0];  // cmd set/clear
               default:;                               // do nothing
             endcase
+            write_pulse <= 1'b1;
             bus_fsm_state <= SLAVE_WAIT0;
           end
         end
         SLAVE_WAIT0: begin
-          // clear command oneshot
-          cmd_vld <= '0;
+          // clear command oneshots
+          cmd_start <= '0;
+          write_pulse <= 1'b0;
           // wait for AS deassertion
           if(as_n) begin
             // now we can deassert DTACK and end the bus cycle
@@ -333,6 +369,8 @@ module top(input wire         clk24,
           // TODO: we can actually use a 1-cycle earlier version of the bg_n
           // sync chain to respond a little earlier.
           br_n <= 1'b1;
+          // TODO: gross hack to make bus master mode send FIFO commands
+          reg_sel <= 8'h0C;
           if(bg_n_sync) begin
             // deassert the bus request and hold acknowledge until done
             xltr_oe_n <= 1'b0;
