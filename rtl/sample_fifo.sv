@@ -113,12 +113,13 @@ module sample_fifo
 
   assign fifo_push = {8{cmd_push24}} & (8'd1 << cmd_chan24);
 
-  wire sample_req;
+  wire fifo_re;
   // FIFO backing RAM shared by all 8 channels
   // the read enable is there to prevent the potential for an address conflict,
   // which is only possible when the FIFO is empty
+  // TODO: was (sample_req & ~fifo_empty[slot_chan]) but need valid read
   ram256x16 fifo_ram(.rclk(clk24),
-                     .re(sample_req & ~fifo_empty[slot_chan]),
+                     .re(fifo_re),
                      .raddr({1'b0, slot_chan, rd_index[slot_chan]}),
                      .rdata(fifo_q),
                      .we(cmd_push24),
@@ -133,6 +134,7 @@ module sample_fifo
   // stopping a channel immediately drains its FIFO
   assign fifo_clr = chan_stop;
 
+  wire sample_req;
   // channel enable status
   wire [7:0] chan_en;
   // storage needs per-channel write enable so we want a flop array
@@ -276,6 +278,7 @@ module sample_fifo
   wire [11:0] next_counter = counter_inc[11:0];
   assign param_writeback = {4'd0, next_counter};
   // single cycle pulse, counter input only valid on cycle 3
+  assign fifo_re = slot_phase == 6'd2;
   assign sample_req = expired && slot_phase == 6'd2;
 
   // volume and mixing
@@ -284,6 +287,7 @@ module sample_fifo
   wire [15:0] mix;
   wire mix_done;
   sample_mix sample_mix(.clk(clk24),
+                        .rst_n(rst24_n),
                         .clr(mix_clr),
                         .start(mix_start),
                         .sample_in(sample),
