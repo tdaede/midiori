@@ -113,11 +113,11 @@ module sample_fifo
 
   assign fifo_push = {8{cmd_push24}} & (8'd1 << cmd_chan24);
 
-  wire fifo_re;
   // FIFO backing RAM shared by all 8 channels
   // the read enable is there to prevent the potential for an address conflict,
   // which is only possible when the FIFO is empty
-  // TODO: was (sample_req & ~fifo_empty[slot_chan]) but need valid read
+  wire sample_read;
+  wire fifo_re = sample_read & ~fifo_empty[slot_chan];
   ram256x16 fifo_ram(.rclk(clk24),
                      .re(fifo_re),
                      .raddr({1'b0, slot_chan, rd_index[slot_chan]}),
@@ -127,21 +127,22 @@ module sample_fifo
                      .waddr({1'b0, cmd_chan24, wr_index[cmd_chan24]}),
                      .wdata(cmd_data24));
 
-
   wire [7:0] chan_stop = cmd_stop24 ? cmd_data[7:0] : '0;
   wire [7:0] chan_play = cmd_play24 ? cmd_data[7:0] : '0;
 
   // stopping a channel immediately drains its FIFO
   assign fifo_clr = chan_stop;
 
-  wire sample_req;
+  // channel wants to advance the sample pointers (FIFO and/or lane)
+  wire advance_sample;
+
   // channel enable status
   wire [7:0] chan_en;
   // storage needs per-channel write enable so we want a flop array
   wire [7:0] en_update = chan_play | chan_stop;
   wire [7:0] chan_en_next = cmd_play24 ? chan_play : ~chan_stop;
   wire [7:0] chan_mask = 8'h1 << slot_chan;
-  wire [7:0] chan_req = sample_req ? chan_mask : '0;
+  wire [7:0] chan_req = advance_sample ? chan_mask : '0;
   generate
     for(genvar i = 0; i < 8; i++) begin
       dff chan_en_ff(.clk(clk24),
@@ -170,6 +171,7 @@ module sample_fifo
   // TODO: mode select
   wire [7:0] fmt_8bit = '0;
   wire [7:0] pop_req = chan_req & (~fmt_8bit | lowbyte);
+  wire any_pop_req = |pop_req;
   assign fifo_pop = pop_req & ~fifo_empty;
   generate
     for(genvar i = 0; i < 8; i++) begin
@@ -185,14 +187,13 @@ module sample_fifo
     end
   endgenerate
 
-  wire any_pop_req = |pop_req;
   // latch empty status so we can send 0s instead of garbage
-  wire empty_pop;
+  wire empty_read;
   dff empty_dff(.clk(clk24),
                 .rst_n(rst24_n),
-                .en(any_pop_req),
+                .en(sample_read),
                 .d(fifo_empty[slot_chan]),
-                .q(empty_pop));
+                .q(empty_read));
 
   // tell the BIU that we popped
   wire popped_early;
@@ -217,7 +218,16 @@ module sample_fifo
   wire [7:0] sam8b = lowbyte[slot_chan] ? fifo_q[7:0] : fifo_q[15:8];
   wire [15:0] sample_raw = (fmt_8bit[slot_chan]) ?
               {(sam8b ^ 8'h80), 8'h0} : fifo_q;
-  wire [15:0] sample = empty_pop ? '0 : sample_raw;
+  wire [15:0] sample_unlatched = empty_read ? '0 : sample_raw;
+  // TODO: we can potentially axe this DFF by changing the timing of when we
+  // send the pop signal
+  wire [15:0] sample;
+  wire sample_capture;
+  dff #(16) sample_dff(.clk(clk24),
+                       .rst_n(rst24_n),
+                       .en(sample_capture),
+                       .d(sample_unlatched),
+                       .q(sample));
 
   // host can write to parameter RAM
   // First 3 cycles are needed for internal functions so we wait until after.
@@ -277,13 +287,15 @@ module sample_fifo
   wire expired = counter_inc[12];
   wire [11:0] next_counter = counter_inc[11:0];
   assign param_writeback = {4'd0, next_counter};
-  // single cycle pulse, counter input only valid on cycle 3
-  assign fifo_re = slot_phase == 6'd2;
-  assign sample_req = expired && slot_phase == 6'd2;
+  // these can happen before we send a pop
+  // we align the sample read so it's captured by the time volume is read out
+  assign sample_read = slot_phase == 6'd0;
+  assign sample_capture = slot_phase == 6'd1;
+  assign advance_sample = expired && slot_phase == 6'd2;
 
   // volume and mixing
   wire mix_clr = slot_count == '1; // clear when counter is about to wrap
-  wire mix_start = slot_phase == 6'd3; // sample request on 2 means data on 3
+  wire mix_start = slot_phase == 6'd3; // sample capture on 2 means data on 3
   wire [15:0] mix;
   wire mix_done;
   sample_mix sample_mix(.clk(clk24),
