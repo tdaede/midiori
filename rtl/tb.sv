@@ -144,7 +144,7 @@ module tb;
     repeat (32) @(posedge clk10);
     write_reg(8'h08, 12'h554); // period
     repeat (32) @(posedge clk10);
-    write_reg(8'h09, 9'h100); // volume
+    write_reg(8'h09, 9'h080); // volume
     repeat (32) @(posedge clk10);
     // write_reg(8'h0B, 16'h0000); // format
     // repeat (32) @(posedge clk10);

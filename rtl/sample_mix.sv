@@ -34,7 +34,7 @@ module sample_mix(input wire clk,
       if(seq <= 4'h8) begin
         seq <= seq - 4'h1;
         acc <= {acc[22:0], 1'b0} + (vs[7] ? ext : '0);
-        vs <= {vs[7:1], 1'b0};
+        vs <= {vs[6:0], 1'b0};
         if(seq == 4'h0) begin
           case(sum[16:15])
             2'b00, 2'b11: mix <= sum[15:0];
