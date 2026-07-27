@@ -27,24 +27,28 @@ module sample_fetch
   logic [LOGDEPTH-1:0] credits;
   wire cmd_clr_vld = cmd_vld & cmd_clr;
 
+  localparam CRED_MAX = 2**LOGDEPTH - 1;
+  localparam CRED_HALF = 2**(LOGDEPTH - 1);
   always @(posedge clk10) begin
 `ifdef ASSERTIONS
-    assert(!tb.exreset_n || credits <= 2**LOGDEPTH)
+    assert(!tb.exreset_n || !(biu_ack || biu_addr_vld) || credits != 0)
       else $fatal;
 `endif
     if(!rst10_n) begin
-      credits <= 2**LOGDEPTH - 1;
+      credits <= CRED_MAX;
     end else begin
       if(cmd_clr_vld) begin
         // A pop could occur on the same cycle as the CPU tries to clear
         // the FIFO, so we need to ensure the clear takes priority.
         // A push cannot appear during a clear because the CPU is off the
         // bus during BIU activity.
-        credits <= 2**LOGDEPTH - 1;
+        credits <= CRED_MAX;
       end else begin
-        if(biu_ack && !popped) begin
+        if(biu_ack && !popped && credits != 0) begin
           credits <= credits - LOGDEPTH'(1);
-        end else if(!biu_ack && popped) begin
+        end else if(!biu_ack && popped && credits < CRED_MAX) begin
+          // must guard against credit overflow as clear takes a bit to
+          // propagate due to CDC
           credits <= credits + LOGDEPTH'(1);
         end
       end
@@ -54,7 +58,7 @@ module sample_fetch
   assign fetch_done = ~|fetch_len;
   assign biu_addr_vld = |fetch_len & |credits;
   // alert the BIU that we are halfway through our sample buffer
-  assign biu_critical = |fetch_len && credits >= 2**(LOGDEPTH-1);
+  assign biu_critical = |fetch_len && credits >= CRED_HALF;
 
   always @(posedge clk10) begin
     if(!rst10_n) begin

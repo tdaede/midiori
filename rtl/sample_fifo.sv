@@ -32,7 +32,6 @@ module sample_fifo
   // 2: act as a pending bit since the channel output logic may not immediately
   //    service the command
   // BIU must ensure that the last command was ACKed before it sends another
-  // TODO: there is currently no feedback mechanism for this.
   wire cmd_pend24;
   wire cmd_ack24;
   dff cmd_pend_ff(.clk(clk24),
@@ -122,8 +121,8 @@ module sample_fifo
                      .re(fifo_re),
                      .raddr({1'b0, slot_chan, rd_index[slot_chan]}),
                      .rdata(fifo_q),
-                     .we(cmd_push24),
                      .wclk(clk24),
+                     .we(cmd_push24),
                      .waddr({1'b0, cmd_chan24, wr_index[cmd_chan24]}),
                      .wdata(cmd_data24));
 
@@ -294,10 +293,12 @@ module sample_fifo
   assign advance_sample = expired && slot_phase == 6'd2;
 
   // volume and mixing
-  wire mix_clr = slot_count == '1; // clear when counter is about to wrap
-  wire mix_start = slot_phase == 6'd3; // sample capture on 2 means data on 3
+  // clear when counter is about to wrap
+  wire mix_clr = slot_count == '1;
+  // volume address on 2 -> data valid on 3
+  wire mix_start = slot_phase == 6'd3;
   wire [15:0] mix;
-  wire mix_done;
+  wire mix_done; // TODO: not currently used, is this actually useful?
   sample_mix sample_mix(.clk(clk24),
                         .rst_n(rst24_n),
                         .clr(mix_clr),
@@ -307,7 +308,7 @@ module sample_fifo
                         .sample_out(mix),
                         .done(mix_done));
 
-  // we can avoid the need for this staging flop if we synchronize the
+  // TODO: we can avoid the need for this staging flop if we synchronize the
   // I2S output stage with our audio generation
   wire [15:0] audio_out;
   dff #(16) audio_out_dff(.clk(clk24),
