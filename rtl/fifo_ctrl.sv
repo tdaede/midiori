@@ -1,7 +1,7 @@
 `default_nettype none
 
 // control logic for a FIFO with external memory
-// FIFO must bever be pushed to full, we cannot detect it
+// FIFO must never be pushed to full, we cannot detect it
 // this is an resource reduction trick
 module fifo_ctrl #(parameter LOGDEPTH=3)
   (input wire clk,
