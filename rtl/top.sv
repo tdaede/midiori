@@ -33,10 +33,10 @@ module top(input wire         clk24,
            output logic       expcl_n,
            output logic       exreq_drv_n,
            output logic [2:0] fc,
-           output logic       bick,
-           output logic       smute,
-           output logic       lrck,
-           output logic       sdti);
+           output wire        bick,
+           output wire        smute,
+           output wire        lrck,
+           output wire        sdti);
 
   localparam logic [23:0] BASE_ADDRESS = 24'hEAFA00;
 
@@ -133,14 +133,15 @@ module top(input wire         clk24,
               .popped_idx(popped_idx),
               .popped(popped));
 
+  wire bick_out, sdti_out, lrck_out;
   i2s_tx i2s_tx(.clk24,
                 .rst24_n,
                 .in_l(audio_l),
                 .in_r(audio_r),
                 .smute,
-                .bick,
-                .sdti,
-                .lrck,
+                .bick(bick_out),
+                .sdti(sdti_out),
+                .lrck(lrck_out),
                 .sample());
 
   assign irq2_n = 1'b1;
@@ -165,6 +166,8 @@ module top(input wire         clk24,
   // output management
   // simple input, tristate output
   localparam SIMPLE_IN_TRI_OUT = 6'b1010_01;
+  localparam SIMPLE_IN_REG_OUT = 6'b1010_01;
+  /* verilator lint_off PINMISSING */
   generate
     /* verilator lint_off PINMISSING */
     for(genvar i = 1; i <= $bits(ab); i++) begin
@@ -181,8 +184,26 @@ module top(input wire         clk24,
 	           .PACKAGE_PIN(db[i]),
 	           .D_IN_0(data_in[i]));
     end
-    /* verilator lint_on PINMISSING */
   endgenerate
+
+  // some of these may be used as clocks by the DAC, so we want to register
+  // them to make sure they transition cleanly and with consistent phase
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
+  bick_io (.D_OUT_0(bick_out),
+           .OUTPUT_ENABLE(1'b1),
+           .OUTPUT_CLK(clk24),
+	       .PACKAGE_PIN(bick));
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
+  sdti_io (.D_OUT_0(sdti_out),
+           .OUTPUT_ENABLE(1'b1),
+           .OUTPUT_CLK(clk24),
+	       .PACKAGE_PIN(sdti));
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
+  lrck_io (.D_OUT_0(lrck_out),
+           .OUTPUT_ENABLE(1'b1),
+           .OUTPUT_CLK(clk24),
+	       .PACKAGE_PIN(lrck));
+  /* verilator lint_on PINMISSING */
 
   // we never write
   assign rw_drv_n = 1'b1;
