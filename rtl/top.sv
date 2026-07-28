@@ -93,9 +93,13 @@ module top(input wire         clk24,
   logic write_pulse;
   // command encoding
   wire global_cmd = reg_sel[7];
-  wire backend_cmd = ~global_cmd & reg_sel[3];
-  wire frontend_cmd = ~global_cmd & ~reg_sel[3];
   wire [2:0] cmd_sel = reg_sel[2:0];
+
+  wire backend_cmd = ~global_cmd & reg_sel[3];
+  // no need to wait for FIFO push
+  // TODO: clean up
+  wire backend_wait_cmd = backend_cmd && cmd_sel != 3'h4;
+  wire frontend_cmd = ~global_cmd & ~reg_sel[3];
   wire backend_cmd_vld = (write_pulse & (backend_cmd | global_cmd)) |
        biu_data_vld;
   logic [2:0] cmd_enc;
@@ -358,7 +362,7 @@ module top(input wire         clk24,
           end
         end
         SLAVE_WRITE_WAIT: begin
-          if(!backend_cmd || backend_cmd_rdy) begin
+          if(!backend_wait_cmd || backend_cmd_rdy) begin
             write_pulse <= 1'b0;
             bus_fsm_state <= SLAVE_WAIT0;
           end
