@@ -77,7 +77,6 @@ module top(input wire         clk24,
   enum {IDLE,
         SLAVE_READ,
         SLAVE_WRITE,
-        SLAVE_WRITE_WAIT,
         SLAVE_WAIT0,
         SLAVE_WAIT1,
         SLAVE_WAIT2,
@@ -353,21 +352,16 @@ module top(input wire         clk24,
           bus_fsm_state <= SLAVE_WAIT0;
         end
         SLAVE_WRITE: begin
-          // wait for at least one strobe
-          if(!lds_n | !uds_n) begin
+          // wait for at least one strobe and ability to accept command
+          if(!(lds_n & uds_n) && (!backend_wait_cmd || backend_cmd_rdy)) begin
             // register write
             biu_data <= data_in;
             write_pulse <= 1'b1;
-            bus_fsm_state <= SLAVE_WRITE_WAIT;
-          end
-        end
-        SLAVE_WRITE_WAIT: begin
-          if(!backend_wait_cmd || backend_cmd_rdy) begin
-            write_pulse <= 1'b0;
             bus_fsm_state <= SLAVE_WAIT0;
           end
         end
         SLAVE_WAIT0: begin
+          write_pulse <= 1'b0;
           // wait for AS deassertion
           if(as_n) begin
             // now we can deassert DTACK and end the bus cycle
