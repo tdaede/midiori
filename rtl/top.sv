@@ -49,18 +49,15 @@ module top(input wire         clk24,
   sync #(.N(4)) rst10_sync(.clk(clk10), .d(exreset_n), .q(rst10_n));
   sync #(.N(4)) rst24_sync(.clk(clk24), .d(exreset_n), .q(rst24_n));
 
-  logic [23:1] cmd_addr;
-  logic [22:0] cmd_len;
-
-  logic biu_ack;
+  logic biu_addr_ack;
   logic [15:0] biu_data;
   logic biu_data_vld;
   wire [15:0] audio_l;
   wire [15:0] audio_r;
   logic [23:1] biu_fetch_addr;
-  logic biu_addr_vld;
-  logic [7:0] biu_critical;
+  logic biu_addr_req;
   logic [7:0] cmd_done;
+  wire [7:0] fetch_active;
 
   // latch the register selector when we have a new transfer
   logic [7:0] reg_sel;
@@ -68,23 +65,19 @@ module top(input wire         clk24,
   wire clr_sel = reg_sel == 8'h80;
 
   logic cmd_vld;
-  logic [7:0] cmd_start;
-  // TODO: this needs to mux DMA channel selector
+  wire cmd_start, cmd_stop;
+  wire [2:0] cmd_frontend_reg = reg_sel[2:0];
   wire [2:0] cmd_chan = reg_sel[6:4];
-  wire [7:0] clr_mask = {8{clr_sel}};
-  wire [7:0] cmd_set = cmd_start & ~clr_mask & cmd_done;
-  wire [7:0] cmd_clr = cmd_start & clr_mask;
-  wire [7:0] cmd_start_qual = cmd_set | cmd_clr;
 
   // TODO: move bus state machine into BIU module
 
-  // TODO: more channels
-  assign biu_critical[7:1] = '0;
-  assign cmd_done[7:1] = '0;
+  // TODO: this really needs more than just DMA status
+  assign cmd_done[7:0] = ~fetch_active;
 
   enum {IDLE,
         SLAVE_READ,
         SLAVE_WRITE,
+        SLAVE_WRITE_WAIT,
         SLAVE_WAIT0,
         SLAVE_WAIT1,
         SLAVE_WAIT2,
@@ -96,38 +89,80 @@ module top(input wire         clk24,
         MASTER_DONE_WAIT,
         MASTER_DONE} bus_fsm_state;
 
+  // pulse for command valid, held until acceptance (may be implicit)
+  logic write_pulse;
+  // command encoding
+  wire global_cmd = reg_sel[7];
+  wire backend_cmd = ~global_cmd & reg_sel[3];
+  wire frontend_cmd = ~global_cmd & ~reg_sel[3];
+  wire [2:0] cmd_sel = reg_sel[2:0];
+  wire backend_cmd_vld = (write_pulse & (backend_cmd | global_cmd)) |
+       biu_data_vld;
+  logic [2:0] cmd_enc;
+  always_comb begin
+    cmd_enc = 'x;
+    if(global_cmd) begin
+      case(cmd_sel)
+        3'h0: cmd_enc = `CMD_STOP;
+        3'h1: cmd_enc = `CMD_PLAY;
+        default:; // unused
+      endcase
+    end else if(backend_cmd) begin
+      // TODO: frontend will go through this interface as well
+      case(cmd_sel)
+        3'h0: cmd_enc = `CMD_STEP;
+        3'h1: cmd_enc = `CMD_VOL; // TODO: actually left
+        3'h2: ; // TODO: actually right
+        3'h3: cmd_enc = `CMD_FORM;
+        3'h4: cmd_enc = `CMD_PUSH;
+        default:; // unused
+      endcase
+    end
+  end
+
+  assign cmd_stop = write_pulse & reg_sel == 8'h80;
+  assign cmd_start = write_pulse & reg_sel == 8'h81;
+
   wire popped;
   wire [2:0] popped_idx;
-  logic [2:0] cmd_enc;
 
+  wire [7:0] fifo_pop = {7'h0, popped} << popped_idx;
+
+  logic biu_master_req, biu_master_ack;
+  logic biu_done_req, biu_done_ack;
+  wire fetch_reg_write = write_pulse & frontend_cmd;
+  wire [2:0] biu_fetch_chan;
   sample_fetch #(.LOGDEPTH(QUEUE_LOGDEPTH))
   sample_fetch(.clk10,
                .rst10_n,
-               .cmd_addr,
-               .cmd_len,
-               .cmd_vld(cmd_start_qual[0]),
-               .cmd_clr(cmd_clr[0]),
+               .fetch_active,
+               .reg_write(fetch_reg_write),
+               .reg_chan(cmd_chan),
+               .reg_idx(cmd_frontend_reg),
+               .fifo_pop,
+               .start(cmd_start),
+               .stop(cmd_stop),
+               .biu_addr_ack,
                .biu_data,
-               .biu_data_vld,
                .biu_fetch_addr,
-               .biu_addr_vld,
-               .biu_ack,
-               .biu_critical(biu_critical[0]),
-               .fetch_done(cmd_done[0]),
-               .popped_idx(popped_idx),
-               .popped(popped));
+               .biu_fetch_chan,
+               .biu_addr_req,
+               .biu_master_req,
+               .biu_master_ack,
+               .biu_done_req,
+               .biu_done_ack);
 
-  wire cmd_rdy;
+  wire backend_cmd_rdy;
   sample_fifo #(.LOGDEPTH(QUEUE_LOGDEPTH))
   sample_fifo(.clk10,
               .rst10_n,
               .clk24,
               .rst24_n,
-              .cmd_vld,
+              .cmd_vld(backend_cmd_vld),
               .cmd_enc,
               .cmd_data(biu_data),
               .cmd_chan,
-              .cmd_rdy,
+              .cmd_rdy(backend_cmd_rdy),
               .audio_l,
               .audio_r,
               .popped_idx(popped_idx),
@@ -213,37 +248,9 @@ module top(input wire         clk24,
   // timeout failure
   wire cardsel = !card_is_master && addr_in[23:9] == BASE_ADDRESS[23:9];
 
-  // 1 cycle pulse for command valid
-  logic write_pulse;
-  // command encoding
-  wire global_cmd = reg_sel[7];
-  wire backend_cmd = ~global_cmd & reg_sel[3];
-  wire frontend_cmd = ~global_cmd & ~reg_sel[3];
-  wire [2:0] cmd_sel = reg_sel[2:0];
-  assign cmd_vld = (write_pulse & backend_cmd) | biu_data_vld;
-  always_comb begin
-    cmd_enc = 'x;
-    if(global_cmd) begin
-      case(cmd_sel)
-        3'h0: cmd_enc = `CMD_STOP;
-        3'h1: cmd_enc = `CMD_PLAY;
-        default:; // unused
-      endcase
-    end else if(backend_cmd) begin
-      // TODO: frontend will go through this interface as well
-      case(cmd_sel)
-        3'h0: cmd_enc = `CMD_STEP;
-        3'h1: cmd_enc = `CMD_VOL; // TODO: actually left
-        3'h2: ; // TODO: actually right
-        3'h3: cmd_enc = `CMD_FORM;
-        3'h4: cmd_enc = `CMD_PUSH;
-        default:; // unused
-      endcase
-    end
-  end
-
   wire dtack_n_sync;
   sync #(.N(2)) dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
+
 
   // AS is synchronized but the bus handshake needs a delayed copy to match the
   // DTACK timing so we can follow them together.
@@ -269,6 +276,7 @@ module top(input wire         clk24,
 
   // needs to be combinational so we respond fast enough
   // TODO: may need qualification with card address select to work at 24MHz
+  // TODO: awful hack to deal with backend command status
   assign dtack_drv_n = !(!as_n && bus_fsm_state == SLAVE_WAIT0);
 
   // we only access full words
@@ -279,44 +287,42 @@ module top(input wire         clk24,
 
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
-      cmd_start      <= '0;
       write_pulse    <= '0;
       bus_fsm_state  <= IDLE;
       card_is_master <= 1'b0;
-      biu_ack        <= 1'b0;
+      biu_addr_ack   <= 1'b0;
       biu_data_vld   <= 1'b0;
       br_n           <= 1'b1;
       as_drv_n       <= 1'b1;
       bgack_n        <= 1'b1;
       xltr_oe_n      <= 1'b1;
       reg_sel        <= '0;
+      biu_master_ack <= '0;
+      biu_done_ack   <= '0;
     end else begin
+      biu_master_ack <= '0;
+      biu_done_ack   <= '0;
       // bus FSM control
       case(bus_fsm_state)
         IDLE: begin
-          cmd_start <= '0; // reset pending command
           // Disable the data bus drivers by default
           xltr_oe_n <= 1'b1;
           // If there is a fetch request, indicate we'd like control of the bus.
           // This latches until we clear it after becoming master.
-          if(|biu_critical) br_n <= 1'b0;
+          if(biu_master_req) br_n <= 1'b0;
           // Prioritize CPU-side access over our own sample fetches.
           if(card_slave_en) begin
-            // wait until channel handling logic is ready
-            // TODO: not always needed, depends on request
-            if(cmd_rdy) begin
-              // latch the register register select
-              reg_sel <= addr_in[8:1];
-              // activate the data bus drivers early
-              xltr_oe_n <= 1'b0;
-              // TODO: do we need to synchronize RW?
-              // Icarus has an... interesting interpretation of the spec
-              // surrounding ternary assignments of enums, so we just use a
-              // conditional.
-              // https://github.com/steveicarus/iverilog/issues/280
-              if(rw) bus_fsm_state <= SLAVE_READ;
-              else bus_fsm_state <= SLAVE_WRITE;
-            end
+            // latch the register register select
+            reg_sel <= addr_in[8:1];
+            // activate the data bus drivers early
+            xltr_oe_n <= 1'b0;
+            // TODO: do we need to synchronize RW?
+            // Icarus has an... interesting interpretation of the spec
+            // surrounding ternary assignments of enums, so we just use a
+            // conditional.
+            // https://github.com/steveicarus/iverilog/issues/280
+            if(rw) bus_fsm_state <= SLAVE_READ;
+            else bus_fsm_state <= SLAVE_WRITE;
           end else if(ready_to_master) begin
             // We aren't allowed to deassert BR once asserted, so we go through
             // the arbitration sequence even if an intervening write cleared the
@@ -347,24 +353,17 @@ module top(input wire         clk24,
           if(!lds_n | !uds_n) begin
             // register write
             biu_data <= data_in;
-            case(reg_sel)
-              // per-channel
-              8'h0: cmd_addr[23:16] <= data_in[7:0];  // addr hi
-              8'h1: cmd_addr[15:1]  <= data_in[15:1]; // addr lo
-              8'h2: cmd_len[22:16]  <= data_in[6:0];  // sample length hi
-              8'h3: cmd_len[15:0]   <= data_in[15:0]; // sample length lo
-              // global
-              8'h80, 8'h81: cmd_start   <= data_in[7:0];  // cmd set/clear
-              default:;                               // do nothing
-            endcase
             write_pulse <= 1'b1;
+            bus_fsm_state <= SLAVE_WRITE_WAIT;
+          end
+        end
+        SLAVE_WRITE_WAIT: begin
+          if(!backend_cmd || backend_cmd_rdy) begin
+            write_pulse <= 1'b0;
             bus_fsm_state <= SLAVE_WAIT0;
           end
         end
         SLAVE_WAIT0: begin
-          // clear command oneshots
-          cmd_start <= '0;
-          write_pulse <= 1'b0;
           // wait for AS deassertion
           if(as_n) begin
             // now we can deassert DTACK and end the bus cycle
@@ -387,8 +386,7 @@ module top(input wire         clk24,
           // TODO: we can actually use a 1-cycle earlier version of the bg_n
           // sync chain to respond a little earlier.
           br_n <= 1'b1;
-          // TODO: gross hack to make bus master mode send FIFO commands
-          reg_sel <= 8'h0C;
+          biu_master_ack <= 1'b1;
           if(bg_n_sync) begin
             // deassert the bus request and hold acknowledge until done
             xltr_oe_n <= 1'b0;
@@ -398,18 +396,20 @@ module top(input wire         clk24,
         MASTER_ADDRESS_WAIT: begin
           biu_data_vld <= 1'b0;
           // TODO: channel prioritization
-          // in case our fetch got aborted after request start
-          if(!biu_addr_vld) begin
+          // done fetching?
+          if(biu_done_req) begin
             bus_fsm_state <= MASTER_DONE_WAIT;
-          end if(dtack_n_sync) begin
-            biu_ack <= 1'b1;
+          end if(dtack_n_sync && biu_addr_req) begin
+            biu_addr_ack <= 1'b1;
+            // TODO: gross hack to make bus master mode send push FIFO commands
+            reg_sel <= {1'b0, biu_fetch_chan, 4'hC};
             addr_out <= biu_fetch_addr;
             biu_data_vld <= 1'b0; // clear previous valid pulse
             bus_fsm_state <= MASTER_ADDRESS;
           end
         end
         MASTER_ADDRESS: begin
-          biu_ack <= 1'b0;
+          biu_addr_ack <= 1'b0;
           // TODO: can probably get away with shorter timing
           as_drv_n <= 1'b0;
           bus_fsm_state <= MASTER_DATA;
@@ -422,11 +422,7 @@ module top(input wire         clk24,
             // latch the return data
             biu_data <= data_in;
             biu_data_vld <= 1'b1;
-            if(biu_addr_vld) begin
-              bus_fsm_state <= MASTER_ADDRESS_WAIT;
-            end else begin
-              bus_fsm_state <= MASTER_DONE_WAIT;
-            end
+            bus_fsm_state <= MASTER_ADDRESS_WAIT;
           end
         end
         MASTER_DONE_WAIT: begin
@@ -437,6 +433,7 @@ module top(input wire         clk24,
           bus_fsm_state <= MASTER_DONE;
         end
         MASTER_DONE: begin
+          biu_done_ack <= 1'b1;
           bgack_n <= 1'b1;
           bus_fsm_state <= IDLE;
         end
