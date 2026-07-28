@@ -140,7 +140,7 @@ module tb;
     repeat (32) @(posedge clk10);
     write_reg(8'h02, 16'h0000); // len hi
     repeat (32) @(posedge clk10);
-    write_reg(8'h03, 16'h0020); // len lo
+    write_reg(8'h03, 16'h0040); // len lo
     repeat (32) @(posedge clk10);
     write_reg(8'h08, 12'h554); // period
     repeat (32) @(posedge clk10);
