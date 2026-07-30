@@ -67,7 +67,7 @@ module sample_fifo
 
   // and the data itself
   // TODO: this is used for control in a few cases so it needs to be latched
-  // It would be cool if we could get rid of the flops in the BIU to save area
+  // It would be cool if we could get rid of the flops in the BIU to save LCs
   wire [15:0] cmd_data24;
   dff #(16)
   data24_ff(.clk(clk24),
@@ -135,21 +135,11 @@ module sample_fifo
   // channel wants to advance the sample pointers (FIFO and/or lane)
   wire advance_sample;
 
-  // channel enable status
-  wire [7:0] chan_en;
   // storage needs per-channel write enable so we want a flop array
-  wire [7:0] en_update = chan_play | chan_stop;
-  wire [7:0] chan_en_next = cmd_play24 ? chan_play : ~chan_stop;
   wire [7:0] chan_mask = 8'h1 << slot_chan;
   wire [7:0] chan_req = advance_sample ? chan_mask : '0;
   generate
     for(genvar i = 0; i < 8; i++) begin
-      dff chan_en_ff(.clk(clk24),
-                     .rst_n(rst24_n),
-                     .en(en_update[i]),
-                     .d(chan_en_next[i]),
-                     .q(chan_en[i]));
-
       // 8-bit samples require toggling the byte lane on every fetch
       // TODO: double check the FIFO empty case
       wire lowbyte_update = fifo_clr[i] | (chan_req[i] & ~fifo_empty[i]);
@@ -168,7 +158,7 @@ module sample_fifo
   // low byte of the current word in 8-bit mode.
   // Disabled channels are empty so no need to separately handle that case.
   // TODO: mode select
-  wire [7:0] fmt_8bit = '0;
+  wire [7:0] fmt_8bit = '1;
   wire [7:0] pop_req = chan_req & (~fmt_8bit | lowbyte);
   wire any_pop_req = |pop_req;
   assign fifo_pop = pop_req & ~fifo_empty;
@@ -216,7 +206,7 @@ module sample_fifo
   // TODO: more formats
   wire [7:0] sam8b = lowbyte[slot_chan] ? fifo_q[7:0] : fifo_q[15:8];
   wire [15:0] sample_raw = (fmt_8bit[slot_chan]) ?
-              {(sam8b ^ 8'h80), 8'h0} : fifo_q;
+              {(sam8b ^ 8'h80), 8'h00} : fifo_q;
   wire [15:0] sample_unlatched = empty_read ? '0 : sample_raw;
   // TODO: we can potentially axe this DFF by changing the timing of when we
   // send the pop signal
@@ -271,21 +261,21 @@ module sample_fifo
 
   // need to latch step since the RAM output flop is used for count
   wire latch_step = slot_phase == 6'd1;
-  wire [11:0] step;
-  dff #(12) step_dff(.clk(clk24),
+  wire [15:0] step;
+  dff #(16) step_dff(.clk(clk24),
                      .rst_n(rst24_n),
                      .en(latch_step),
-                     .d(param_rdata[11:0]),
+                     .d(param_rdata[15:0]),
                      .q(step));
 
-  wire [12:0] counter = {1'b0, param_rdata[11:0]};
+  wire [16:0] counter = {1'b0, param_rdata[15:0]};
   // always add 1 since a step of 0 is useless and Cin is free
-  wire [12:0] counter_inc = counter + {1'b0, step} + 13'd1;
+  wire [16:0] counter_inc = counter + {1'b0, step} + 17'd1;
 
   // carry out -> need sample
-  wire expired = counter_inc[12];
-  wire [11:0] next_counter = counter_inc[11:0];
-  assign param_writeback = {4'd0, next_counter};
+  wire expired = counter_inc[16];
+  wire [15:0] next_counter = counter_inc[15:0];
+  assign param_writeback = next_counter;
   // these can happen before we send a pop
   // we align the sample read so it's captured by the time volume is read out
   assign sample_read = slot_phase == 6'd0;

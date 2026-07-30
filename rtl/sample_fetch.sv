@@ -54,13 +54,14 @@ module sample_fetch
   // channel is newly active and fetch params should come from A/B instead of W
   logic [7:0] fetch_new;
   // mark that channel has been DMAed from at least once
-  logic fetch_new_clr;
+  logic fetch_new_set, fetch_new_clr;
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
-      fetch_new <= '0;
+      fetch_new <= '1;
     end else begin
-      if(start) fetch_new <= fetch_new | biu_data[7:0];
+      if(stop) fetch_new <= fetch_new | biu_data[7:0];
       else if(fetch_new_clr) fetch_new <= fetch_new & ~chan_mask;
+      else if(fetch_new_set) fetch_new <= fetch_new | chan_mask;
     end
   end
 
@@ -162,6 +163,7 @@ module sample_fetch
     fetch_param_re = 1'b0;
     fetch_param_we = 1'b0;
     fetch_active_clr = 1'b0;
+    fetch_new_set = 1'b0;
     fetch_new_clr = 1'b0;
     param_load = 1'b0;
     biu_addr_req = 1'b0;
@@ -202,13 +204,9 @@ module sample_fetch
       end
       FETCH: begin
         if(fetch_done) begin
-          // if the length hit 0, we're truly done and can skip writeback
-          fetch_active_clr = 1'b1;
-          chan_idx_inc = 1'b1;
-          next_fetch_state = SCAN;
-          if(last_chan) begin
-            next_fetch_state = DONE;
-          end
+          // if the length hit 0, we need to loop
+          fetch_new_set = 1'b1; // channel is "new" again
+          next_fetch_state = SCAN; // will handle case where FIFO full
         end else if(full[chan_idx]) begin
           // If the channel's FIFO is full, we're done for now and need to
           // write back our current state.
@@ -217,6 +215,7 @@ module sample_fetch
           param_idx_inc = 1'b1;
           fetch_new_clr = 1'b1;
         end else begin
+          // normal case: address is valid
           biu_addr_req = 1'b1;
         end
       end
@@ -256,10 +255,10 @@ module sample_fetch
   // Icarus WA: doesn't handle always_comb properly
   always @(*) begin
     casez({host_param_we, param_idx})
-      3'b0_00: param_wdata = {8'd0, fetch_addr[23:16]};
-      3'b0_01: param_wdata = {fetch_addr[15:1], 1'b0};
-      3'b0_10: param_wdata = {8'd0, fetch_len[23:16]};
-      3'b0_11: param_wdata = {fetch_len[15:1], 1'b0};
+      3'b0_00: param_wdata = {9'd0, fetch_addr[23:17]};
+      3'b0_01: param_wdata = fetch_addr[16:1];
+      3'b0_10: param_wdata = {9'd0, fetch_len[23:17]};
+      3'b0_11: param_wdata = fetch_len[16:1];
       3'b1_??: param_wdata = biu_data;
     endcase
   end
@@ -274,10 +273,10 @@ module sample_fetch
       if(param_load) begin
         // 1-cycle behind read address
         case(param_idx)
-          2'h1: fetch_addr[23:16] <= param_rdata[7:0];
-          2'h2: fetch_addr[15:1] <= param_rdata[15:1];
-          2'h3: fetch_len[23:16] <= param_rdata[7:0];
-          2'h0: fetch_len[15:1] <= param_rdata[15:1];
+          2'h1: fetch_addr[23:17] <= param_rdata[6:0];
+          2'h2: fetch_addr[16:1] <= param_rdata[15:0];
+          2'h3: fetch_len[23:17] <= param_rdata[6:0];
+          2'h0: fetch_len[16:1] <= param_rdata[15:0];
         endcase
       end
       // TODO: do we save resources with a single adder over 2 cycles?
