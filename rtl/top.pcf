@@ -72,4 +72,7 @@ set_io smute 73
 set_io lrck 74
 set_io sdti 75
 set_io bick 76
-# (add_constraints placeholder)
+
+set_frequency clk10 10
+set_frequency clk16 16
+set_frequency clk24 24.576

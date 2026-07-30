@@ -125,6 +125,13 @@ module top(input wire         clk24,
 
   assign cmd_stop = write_pulse & reg_sel == 8'h80;
   assign cmd_start = write_pulse & reg_sel == 8'h81;
+  wire cmd_dmaset = write_pulse & reg_sel == 8'h82;
+  wire dma_disable;
+  dff dma_disable_ff(.clk(clk10),
+                     .rst_n(rst10_n),
+                     .en(cmd_dmaset),
+                     .d(biu_data[0]),
+                     .q(dma_disable));
 
   wire popped;
   wire [2:0] popped_idx;
@@ -207,8 +214,8 @@ module top(input wire         clk24,
   localparam SIMPLE_IN_REG_OUT = 6'b1010_01;
   /* verilator lint_off PINMISSING */
   generate
-    /* verilator lint_off PINMISSING */
     for(genvar i = 1; i <= $bits(ab); i++) begin
+      // TODO: register the address outputs here to save on LC flops
       SB_IO #(.PIN_TYPE(SIMPLE_IN_TRI_OUT))
       addr_io (.D_OUT_0(addr_out[i]),
 	           .OUTPUT_ENABLE(!addr_dir),
@@ -326,7 +333,7 @@ module top(input wire         clk24,
             // https://github.com/steveicarus/iverilog/issues/280
             if(rw) bus_fsm_state <= SLAVE_READ;
             else bus_fsm_state <= SLAVE_WRITE;
-          end else if(ready_to_master) begin
+          end else if(!dma_disable & ready_to_master) begin
             // We aren't allowed to deassert BR once asserted, so we go through
             // the arbitration sequence even if an intervening write cleared the
             // pending request. We'll just waste a few cycles going in and out

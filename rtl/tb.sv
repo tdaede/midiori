@@ -134,15 +134,17 @@ module tb;
     repeat (32) @(posedge clk10);
     exreset_n = 1'b1;
     repeat (32) @(posedge clk10);
-    write_reg(8'h00, 16'h0010); // addr hi
+    write_reg(8'h80, 16'h00FF); // reset the channels
+    repeat (32) @(posedge clk10);
+    write_reg(8'h00, 16'h0008); // addr hi
     repeat (32) @(posedge clk10);
     write_reg(8'h01, 16'h0000); // addr lo
     repeat (32) @(posedge clk10);
     write_reg(8'h02, 16'h0000); // len hi
     repeat (32) @(posedge clk10);
-    write_reg(8'h03, 16'h0040); // len lo
+    write_reg(8'h03, 16'h0020); // len lo
     repeat (32) @(posedge clk10);
-    write_reg(8'h08, 12'h554); // period
+    write_reg(8'h08, 16'h5554); // period
     repeat (32) @(posedge clk10);
     write_reg(8'h09, 9'h080); // volume
     repeat (32) @(posedge clk10);
