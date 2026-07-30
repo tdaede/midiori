@@ -205,8 +205,7 @@ module sample_fifo
   // select the output data
   // TODO: more formats
   wire [7:0] sam8b = lowbyte[slot_chan] ? fifo_q[7:0] : fifo_q[15:8];
-  wire [15:0] sample_raw = (fmt_8bit[slot_chan]) ?
-              {(sam8b ^ 8'h80), 8'h00} : fifo_q;
+  wire [15:0] sample_raw = (fmt_8bit[slot_chan]) ? {sam8b, 8'h00} : fifo_q;
   wire [15:0] sample_unlatched = empty_read ? '0 : sample_raw;
   // TODO: we can potentially axe this DFF by changing the timing of when we
   // send the pop signal
