@@ -47,6 +47,7 @@ module sample_fetch
       fetch_active <= '0;
     end else begin
       if(start) fetch_active <= fetch_active | biu_data[7:0];
+      else if(stop) fetch_active <= fetch_active & ~biu_data[7:0];
       else if(fetch_active_clr) fetch_active <= fetch_active & ~chan_mask;
     end
   end

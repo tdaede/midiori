@@ -108,7 +108,8 @@ module top(input wire         clk24,
       case(cmd_sel)
         3'h0: cmd_enc = `CMD_STOP;
         3'h1: cmd_enc = `CMD_PLAY;
-        default:; // unused
+        3'h2: cmd_enc = `CMD_PLAY; // actually DMA disable but we need a NOP
+        default:;
       endcase
     end else if(backend_cmd) begin
       // TODO: frontend will go through this interface as well
@@ -123,9 +124,9 @@ module top(input wire         clk24,
     end
   end
 
-  assign cmd_stop = write_pulse & reg_sel == 8'h80;
-  assign cmd_start = write_pulse & reg_sel == 8'h81;
-  wire cmd_dmaset = write_pulse & reg_sel == 8'h82;
+  assign cmd_stop = write_pulse && reg_sel == 8'h80;
+  assign cmd_start = write_pulse && reg_sel == 8'h81;
+  wire cmd_dmaset = write_pulse && reg_sel == 8'h82;
   wire dma_disable;
   dff dma_disable_ff(.clk(clk10),
                      .rst_n(rst10_n),
@@ -319,7 +320,8 @@ module top(input wire         clk24,
           xltr_oe_n <= 1'b1;
           // If there is a fetch request, indicate we'd like control of the bus.
           // This latches until we clear it after becoming master.
-          if(biu_master_req) br_n <= 1'b0;
+          // Do not latch this while DMA is disabled.
+          if(biu_master_req && !dma_disable) br_n <= 1'b0;
           // Prioritize CPU-side access over our own sample fetches.
           if(card_slave_en) begin
             // latch the register register select
@@ -333,7 +335,7 @@ module top(input wire         clk24,
             // https://github.com/steveicarus/iverilog/issues/280
             if(rw) bus_fsm_state <= SLAVE_READ;
             else bus_fsm_state <= SLAVE_WRITE;
-          end else if(!dma_disable & ready_to_master) begin
+          end else if(ready_to_master) begin
             // We aren't allowed to deassert BR once asserted, so we go through
             // the arbitration sequence even if an intervening write cleared the
             // pending request. We'll just waste a few cycles going in and out
@@ -368,6 +370,7 @@ module top(input wire         clk24,
           end
         end
         SLAVE_WAIT0: begin
+          // DTACK asserted here via combinational logic above
           write_pulse <= 1'b0;
           // wait for AS deassertion
           if(as_n) begin
