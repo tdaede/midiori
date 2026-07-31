@@ -33,8 +33,9 @@ n*0x20 + 0x18: raw FIFO data (exposed for Mercury compatibility mode)
 
 global regs:
 ---------------------------
-0x200: channel stop mask
-0x202: channel start mask
+0x100: channel stop mask
+0x102: channel start mask
+0x104: DMA inhibit
 
 ===========================
 
@@ -64,5 +65,7 @@ No other per-channel registers may be programmed while the channel is active.
 Global register access:
 0x100: Any channel whose bit is 1 will be stopped. 0 ignored.
 0x102: The same but for start. Do not start an active channel.
+0x104: When bit 0 is set, bus mastering will not occur. Use this to atomically
+       update the sample length/pointer registers.
 
 Disabling a channel will clear its FIFO.
