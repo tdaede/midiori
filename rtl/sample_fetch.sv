@@ -256,8 +256,8 @@ module sample_fetch
   // Icarus WA: doesn't handle always_comb properly
   always @(*) begin
     casez({host_param_we, param_idx})
-      3'b0_00: param_wdata = {9'd0, fetch_addr[23:17]};
-      3'b0_01: param_wdata = fetch_addr[16:1];
+      3'b0_00: param_wdata = {8'd0, fetch_addr[23:16]};
+      3'b0_01: param_wdata = {fetch_addr[15:1], 1'b0};
       3'b0_10: param_wdata = {9'd0, fetch_len[23:17]};
       3'b0_11: param_wdata = fetch_len[16:1];
       3'b1_??: param_wdata = biu_data;
@@ -274,8 +274,8 @@ module sample_fetch
       if(param_load) begin
         // 1-cycle behind read address
         case(param_idx)
-          2'h1: fetch_addr[23:17] <= param_rdata[6:0];
-          2'h2: fetch_addr[16:1] <= param_rdata[15:0];
+          2'h1: fetch_addr[23:16] <= param_rdata[7:0];
+          2'h2: fetch_addr[15:1] <= param_rdata[15:1];
           2'h3: fetch_len[23:17] <= param_rdata[6:0];
           2'h0: fetch_len[16:1] <= param_rdata[15:0];
         endcase
