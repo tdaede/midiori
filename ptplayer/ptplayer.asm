@@ -2340,25 +2340,31 @@ mt_setspeed:
 ; cmd F x y (xy<$20 new speed, xy>=$20 new tempo)
 ; d4 = xy
 
-	ifeq	VBLANK_MUSIC
+	;ifeq	VBLANK_MUSIC
 	cmp.b	#$20,d4
 	bhs	.1
-	endc
+	;endc
 
 	move.b	d4,mt_Speed(a4)
 	beq	_mt_end
 	rts
 
-	ifeq	VBLANK_MUSIC
+	;ifeq	VBLANK_MUSIC
 	; set tempo (CIA only)
 .1:	and.w	#$00ff,d4
-	move.l	mt_timerval(a4),d0
-	divu	d4,d0
-	move.b	d0,CIAB+CIATALO
-	lsr.w	#8,d0
-	move.b	d0,CIAB+CIATAHI
+	;move.l	mt_timerval(a4),d0
+	;divu	d4,d0
+	;move.b	d0,CIAB+CIATALO
+	;lsr.w	#8,d0
+	;move.b	d0,CIAB+CIATAHI
+	move.w	d4,d0
+	move.l	a0,-(sp)
+	lea	ftab,a0
+	move.b	(a0,d0.w),d0
+	jsr	set_opm_timerb
+	move.l	(sp)+,a0
 	rts
-	endc
+	;endc
 
 
 mt_e_cmds:

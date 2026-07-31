@@ -2,7 +2,11 @@ MINIMAL = 1
 NO_TIMERS = 1
 
 CARD_BASE = $EAFA00
+
+; for watching writes in emulator
 ; CARD_BASE = $200000
+
+OPM_STAT = $E90003
 
 
 _start:
@@ -29,41 +33,48 @@ _start:
 	move.l	d0,-(sp)
 	lea	CARD_BASE,a6
 	; stop the card
+	move.w	#1,$104(a6)	; disable DMA
 	moveq.l	#0,d0
 	move.w	#$00FF,$100(a6) ; disable all channels
-	move.w	d0,$104(a6)	; enable DMA
 	move.w	d0,$04(a6)      ; clear length upper word
 	move.w	d0,$24(a6)
 	move.w	d0,$44(a6)
 	move.w	d0,$64(a6)
-	; test program crap (clear volume)
+	move.w	d0,$104(a6)	; enable DMA
+	; clear volume
 	move.w	d0,$12(a6)
 	move.w	d0,$32(a6)
 	move.w	d0,$52(a6)
 	move.w	d0,$72(a6)
+	; IOCS _OPMINTST(timer_handler)
+	lea	timer_handler(pc),a1
+	moveq.l	#$6a,d0
+	trap	#$F
+	tst.l	d0
+	bne.s	done ; installation failed
 	; load MOD
 	lea	modfile,a0
 	moveq.l	#0,d0
 	move.l	d0,a1
 	jsr	_mt_init
-	; IOCS _VDISPST(timer_handler, 0, 1)
-	moveq.l	#0001,d1
-	lea	timer_handler(pc),a1
-	moveq.l	#$6c,d0
-	trap	#$F
-	tst.l	d0
-	bne.s	done
+	; configure+enable OPM timer
+	moveq.l	#$b2,d0
+	jsr	set_opm_timerb
+	jsr	ena_opm_timerb
 	; IOCS	_BITSNS()
 .1:	moveq.l	#0,d1
 	moveq.l	#$4,d0
 	trap	#$F
 	btst	#1,d0
 	beq.s	.1
-	; IOCS _VDISPST(NULL, 0, 0)
+	; disable OPM timer
+	jsr	dis_opm_timerb
+	; IOCS _OPMINTST(NULL)
 	moveq.l	#0,d1
 	move.l	d1,a1
-	moveq.l	#$6c,d0
+	moveq.l	#$6a,d0
 	trap	#$F
+done:
 	lea	CARD_BASE,a6
 	move.w	#$00FF,$100(a6) ; disable all channels
 	; restore address error handler
@@ -78,14 +89,47 @@ _start:
 	move.l	d0,-(sp)
 	dc.w	$FF25
 	addq.l	#6,sp
-done:
 	; leave supervisor mode
 	dc.w	$FF20
 	; DOS _EXIT
 	dc.w	$FF00
 
+opm_wait:
+.1:	tst.b	(a0)
+	bmi.s	.1
+	rts
+
+set_opm_timerb:
+	lea	OPM_STAT,a0
+	bsr.s	opm_wait
+	move.b	#$12,-2(a0)
+	bsr.s	opm_wait
+	move.b	d0,(a0)
+	rts
+
+	; also works as ACK
+ena_opm_timerb:
+	lea	OPM_STAT,a0
+	bsr.s	opm_wait
+	; reset both, but only load+en B
+	move.b	#$14,-2(a0)
+	bsr.s	opm_wait
+	move.b	#%00111010,(a0)
+	rts
+
+dis_opm_timerb:
+	lea	OPM_STAT,a0
+	bsr.s	opm_wait
+	; reset+disable timers
+	move.b	#$14,-2(a0)
+	bsr.s	opm_wait
+	move.b	#%00110000,(a0)
+
+	rts
+
 timer_handler:
 	movem.l	d0-d7/a0-a6,-(sp)
+	bsr.s	ena_opm_timerb
 	lea	CARD_BASE,a6
 	jsr	_mt_music
 	jsr	_mt_dmaon
@@ -163,6 +207,8 @@ addr_msg:
 	include	ptplayer.asm
 
 	data
+ftab:
+	include	ftab.asm
 ptab:
 	include ptab.asm
 modfile:
