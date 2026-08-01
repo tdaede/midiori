@@ -1,24 +1,29 @@
 MINIMAL = 1
 NO_TIMERS = 1
 
-CARD_BASE = $EAFA00
+;CARD_BASE = $EAFA00
 
 ; for watching writes in emulator
-; CARD_BASE = $200000
+CARD_BASE = $200000
 
 OPM_STAT = $E90003
 
 
 _start:
 	lea	stack_base,sp
-	; enter supervisor mode
-	pea	$0
-	dc.w	$FF20
-	move.l	d0,(sp)
 	; print load address
 	lea.l	_start(pc),a0
 	move.l	a0,d1
 	bsr	hexlongwordlf
+	; load file
+	move.l	a2,a0
+	jsr	load_file
+	cmp.l	#0,a0
+	beq	exit
+	; enter supervisor mode
+	pea	$0
+	dc.w	$FF20
+	move.l	d0,(sp)
 	; bus error debug handler
 	pea	(berr_handler)
 	move.w	#$2,-(sp)
@@ -91,6 +96,7 @@ done:
 	addq.l	#6,sp
 	; leave supervisor mode
 	dc.w	$FF20
+exit:
 	; DOS _EXIT
 	dc.w	$FF00
 
@@ -190,6 +196,45 @@ hexlongwordlf:
 	swap	d1
 	jmp	hexwordlf
 
+load_file:
+	moveq.l	#0,d7
+	move.l	d7,a1
+	move.b	(a0)+,d7
+	beq.s	file_done
+	; a0 now points at filename
+	; DOS _OPEN(a0, O_READONLY)
+	move.w	#0,-(sp)
+	pea	(a0)
+	dc.w	$ff3D
+	addq.l	#6,sp
+	tst.l	d0
+	bmi.s	file_done
+	move.w	d0,d1
+	; get file size
+	move.w	#2,-(sp); SEEK_END
+	move.l	#0,-(sp); OFFSET
+	move.w	d0,-(sp); FILENO
+	dc.w	$FF42	; DOS _SEEK
+	cmp.l	#$80000,d0
+	bhs.s	file_close
+	move.l	d0,d2	; size
+	move.w	#0,6(sp) ; SEEK_SET
+	dc.w	$FF42	; DOS _SEEK
+	addq.l	#8,sp
+	lea	(modfile),a1
+	move.l	d2,-(sp)  ; LEN
+	move.l	a1,-(sp)  ; BUFFER
+	move.w	d1,-(sp)  ; FILENO
+	dc.w	$FF3F	  ; DOS _READ
+	lea	(10,sp),sp
+file_close:
+	move.w	d1,-(sp) ; FILENO
+	dc.w	$FF3E	 ; DOS _CLOSE
+	addq.l	#2,sp
+file_done:
+	move.l	a1,a0
+	rts
+
 errbuf:
 	ds.b	5
 
@@ -211,8 +256,10 @@ ftab:
 	include	ftab.asm
 ptab:
 	include ptab.asm
+
+	bss
 modfile:
-	incbin	SHADOWRU.MOD
+	ds.w	$40000
 stack_buf:
 	ds.w	$1000
 stack_base:
