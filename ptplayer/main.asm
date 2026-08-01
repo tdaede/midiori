@@ -1,10 +1,10 @@
 MINIMAL = 1
 NO_TIMERS = 1
 
-;CARD_BASE = $EAFA00
+CARD_BASE = $EAFA00
 
 ; for watching writes in emulator
-CARD_BASE = $200000
+;CARD_BASE = $200000
 
 OPM_STAT = $E90003
 
@@ -96,6 +96,10 @@ done:
 	addq.l	#6,sp
 	; leave supervisor mode
 	dc.w	$FF20
+	move.w	#$00FF,-(sp)
+	move.w	#$6,-(sp)
+	addq.l	#4,sp
+	dc.w	$FF0C ; DOS _KFLUSH
 exit:
 	; DOS _EXIT
 	dc.w	$FF00
