@@ -62,12 +62,21 @@ _start:
 	moveq.l	#0,d0
 	move.l	d0,a1
 	jsr	_mt_init
+	jsr	clear_screen
+	jsr	print_samples
+	jsr	print_title
 	; configure+enable OPM timer
 	moveq.l	#$b2,d0
 	jsr	set_opm_timerb
 	jsr	ena_opm_timerb
+.1:	btst.b	#4,$e88001 ; wait vbl
+	beq.s	.1
+	jsr	display
+.2:	btst.b	#4,$e88001 ; wait vbl
+	bne.s	.2
+
 	; IOCS	_BITSNS()
-.1:	moveq.l	#0,d1
+	moveq.l	#0,d1
 	moveq.l	#$4,d0
 	trap	#$F
 	btst	#1,d0
@@ -78,6 +87,9 @@ _start:
 	moveq.l	#0,d1
 	move.l	d1,a1
 	moveq.l	#$6a,d0
+	trap	#$F
+	lea	crlf(pc),a1
+	moveq.l	#$21,d0
 	trap	#$F
 done:
 	lea	CARD_BASE,a6
@@ -134,7 +146,6 @@ dis_opm_timerb:
 	move.b	#$14,-2(a0)
 	bsr.s	opm_wait
 	move.b	#%00110000,(a0)
-
 	rts
 
 timer_handler:
@@ -175,7 +186,7 @@ addr_handler:
 hexword:
 	moveq.l	#3,d7
 	lea	chartab(pc),a0
-	lea	(errbuf+4)(pc),a1
+	lea	(msgbuf+4)(pc),a1
 	move.b	#0,(a1)
 .1:
 	move.b	d1,d2
@@ -239,8 +250,92 @@ file_done:
 	move.l	a1,a0
 	rts
 
-errbuf:
-	ds.b	5
+display:
+	; locate cursor to correct position on last line
+	moveq.l	#60,d1
+	moveq.l	#30,d2
+	moveq.l	#$23,d0
+	trap	#$F
+	lea	mt_data,a0
+	moveq.l	#0,d0
+	moveq.l	#0,d1
+	move.w	sr,d7
+	ori.w	#$2700,sr
+	move.b	mt_SongPos(a0),d0 ; order
+	move.w	mt_PatternPos(a0),d2 ; row*16
+	move.w	d7,sr
+	move.l	mt_mod(a0),a0
+	lea	952(a0),a0
+	move.b	(a0,d0.w),d1 ; pattern
+	lsr.w	#4,d2 ; row
+	move.w	d2,-(sp)
+	move.w	d1,-(sp)
+	move.w	d0,d1
+	bsr	hexword
+	moveq.l	#$20,d1
+	moveq.l	#$20,d0
+	trap	#$f
+	move.w	(sp)+,d1
+	bsr	hexword
+	moveq.l	#$20,d1
+	moveq.l	#$20,d0
+	trap	#$f
+	move.w	(sp)+,d1
+	bsr	hexword
+	rts
+
+prev_pat:
+	dc.w	$FFFF
+prev_row:
+	dc.w	$FFFF
+
+clear_screen:
+	moveq.l	#2,d1
+	moveq.l	#$2a,d0
+	trap	#$F
+	rts
+
+print_title:
+	; locate cursor to correct position on last line
+	moveq.l	#24,d1
+	moveq.l	#30,d2
+	moveq.l	#$23,d0
+	trap	#$F
+	lea	mt_data,a1
+	lea	msgbuf(pc),a0
+	move.l	mt_mod(a1),a1
+	move.b	#$20,(a0)+
+	moveq.l	#19,d0
+.1:	move.b	(a1)+,(a0)+
+	dbeq	d0,.1
+	clr.b	(a0)
+	lea	msgbuf(pc),a1
+	moveq.l	#$21,d0
+	trap	#$F
+	rts
+
+print_samples:
+	moveq.l	#30,d1
+	lea	mt_data,a2
+	move.l	mt_mod(a2),a2
+	lea	20(a2),a2
+.1:	lea	msgbuf(pc),a0
+	move.l	a2,a1
+	moveq.l	#21,d0
+	move.b	#$0D,(a0)+
+	move.b	#$0A,(a0)+
+.2:	move.b	(a1)+,(a0)+
+	dbeq	d0,.2
+	clr.b	(a0)
+	lea	msgbuf(pc),a1
+	moveq.l	#$21,d0
+	trap	#$F
+	lea	30(a2),a2
+	dbra	d1,.1
+	rts
+
+msgbuf:
+	ds.b	128
 
 chartab:
 	dc.b	"0123456789ABCDEF"
