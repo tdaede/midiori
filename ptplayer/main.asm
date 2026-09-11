@@ -1,16 +1,28 @@
 MINIMAL = 1
 NO_TIMERS = 1
 
-CARD_BASE = $EAFA00
+;CARD_BASE = $EAFA00
 
 ; for watching writes in emulator
-;CARD_BASE = $200000
+CARD_BASE = $200000
 
 OPM_STAT = $E90003
 
 
 _start:
 	lea	stack_base,sp
+	; clear BSS
+	lea	(bss),a0
+	move.l	#ebss,d0
+	sub.l	a0,d0
+	lsr.l	#2,d0
+	moveq.l	#0,d1
+bssloop:
+	move.l	d1,(a0)+
+	dbra	d0,bssloop
+	sub.l	#$10000,d0
+	cmp.l	#-1,d0
+	bne.s	bssloop
 	; print load address
 	lea.l	_start(pc),a0
 	move.l	a0,d1
@@ -62,9 +74,13 @@ _start:
 	moveq.l	#0,d0
 	move.l	d0,a1
 	jsr	_mt_init
+	; setup display
 	jsr	clear_screen
 	jsr	print_samples
 	jsr	print_title
+	; IOCS _B_CUROFF()
+	moveq.l	#$1F,d0
+	trap	#$F
 	; configure+enable OPM timer
 	moveq.l	#$b2,d0
 	jsr	set_opm_timerb
@@ -106,6 +122,9 @@ done:
 	move.l	d0,-(sp)
 	dc.w	$FF25
 	addq.l	#6,sp
+	; IOCS _B_CURON()
+	moveq.l	#$1E,d0
+	trap	#$F
 	; leave supervisor mode
 	dc.w	$FF20
 	move.w	#$00FF,-(sp)
@@ -205,11 +224,17 @@ hexwordlf:
 	trap	#$F
 	rts
 
+hexlongword:
+	swap	d1
+	bsr.s	hexword
+	swap	d1
+	bra.s	hexword
+
 hexlongwordlf:
 	swap	d1
 	bsr.s	hexword
 	swap	d1
-	jmp	hexwordlf
+	bra.s	hexwordlf
 
 load_file:
 	moveq.l	#0,d7
@@ -252,10 +277,10 @@ file_done:
 
 display:
 	; locate cursor to correct position on last line
-	moveq.l	#60,d1
-	moveq.l	#30,d2
-	moveq.l	#$23,d0
-	trap	#$F
+;	moveq.l	#60,d1
+;	moveq.l	#30,d2
+;	moveq.l	#$23,d0
+;	trap	#$F
 	lea	mt_data,a0
 	moveq.l	#0,d0
 	moveq.l	#0,d1
@@ -265,23 +290,28 @@ display:
 	move.w	mt_PatternPos(a0),d2 ; row*16
 	move.w	d7,sr
 	move.l	mt_mod(a0),a0
-	lea	952(a0),a0
-	move.b	(a0,d0.w),d1 ; pattern
+	lea	952(a0),a1
+	move.b	(a1,d0.w),d1 ; pattern
 	lsr.w	#4,d2 ; row
-	move.w	d2,-(sp)
-	move.w	d1,-(sp)
-	move.w	d0,d1
-	bsr	hexword
-	moveq.l	#$20,d1
-	moveq.l	#$20,d0
-	trap	#$f
-	move.w	(sp)+,d1
-	bsr	hexword
-	moveq.l	#$20,d1
-	moveq.l	#$20,d0
-	trap	#$f
-	move.w	(sp)+,d1
-	bsr	hexword
+	jsr	vis_update
+	; TODO: why do I keep having to do this???
+	; IOCS _B_CUROFF()
+	moveq.l	#$1F,d0
+	trap	#$F
+;	move.w	d2,-(sp)
+;	move.w	d1,-(sp)
+;	move.w	d0,d1
+;	bsr	hexword
+;	moveq.l	#$20,d1
+;	moveq.l	#$20,d0
+;	trap	#$f
+;	move.w	(sp)+,d1
+;	bsr	hexword
+;	moveq.l	#$20,d1
+;	moveq.l	#$20,d0
+;	trap	#$f
+;	move.w	(sp)+,d1
+;	bsr	hexword
 	rts
 
 prev_pat:
@@ -308,6 +338,10 @@ print_title:
 	moveq.l	#19,d0
 .1:	move.b	(a1)+,(a0)+
 	dbeq	d0,.1
+	bne.s	.2
+	subq.l	#1,a0
+.2:	move.b	#$0D,(a0)+
+	move.b	#$0A,(a0)+
 	clr.b	(a0)
 	lea	msgbuf(pc),a1
 	moveq.l	#$21,d0
@@ -348,6 +382,8 @@ addr_msg:
 
 	even
 
+	include vis.asm
+
 	include	ptplayer.asm
 
 	data
@@ -357,8 +393,10 @@ ptab:
 	include ptab.asm
 
 	bss
+bss:
 modfile:
 	ds.w	$40000
 stack_buf:
 	ds.w	$1000
 stack_base:
+ebss:
