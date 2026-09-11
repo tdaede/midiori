@@ -411,6 +411,7 @@ _mt_setrep:
 	;move.w	mt_chan4+n_replen(a4),AUD3LEN-INTREQ(a0)
 	; new
 	lea	CUSTOM,a0
+	; TODO: probably want IRQs off here
 	move.w	#1,DMAINH(a0)
 	move.l	mt_chan1+n_loopstart(a4),AUD0LC(a0)
 	move.w	mt_chan1+n_replen(a4),AUD0LEN(a0)
