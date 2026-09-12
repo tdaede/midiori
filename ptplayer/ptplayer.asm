@@ -1641,10 +1641,10 @@ mt_playvoice:
 	ifne	NULL_IS_CLEARED
 	moveq	#0,d2			; use $0 for empty samples
 	else
-	; use the first two bytes from the first sample for empty samples
-	move.l	mt_SampleStarts(a4),d2
+	; use empty sample
+	move.l	#mt_empty,d2
 	endc
-	addq.w	#1,d0
+	move.w	#16,d0
 
 .4:	move.l	d2,n_start(a2)
 	move.w	d0,n_reallength(a2)
@@ -1692,8 +1692,8 @@ no_offset:
 	bne	set_replen
 	endc
 	; repeat length zero means idle-looping
-	addq.w	#1,d3
-.1:	moveq	#0,d2			; expect two zero bytes at $0
+	move.w	#16,d3
+.1:	move.l	#mt_empty,d2
 set_replen:
 	move.w	d3,n_replen(a2)
 set_len_start:
@@ -2635,6 +2635,7 @@ mt_funk:
 	bne	mt_updatefunk
 .1:	rts
 
+; TODO: corrupts empty sample
 mt_updatefunk:
 ; d0 = funk speed
 
@@ -2658,6 +2659,8 @@ mt_updatefunk:
 
 .2:	rts
 
+mt_empty:
+	dc.w	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 
 mt_FunkTable:
 	dc.b	0,5,6,7,8,10,11,13,16,19,22,26,32,43,64,128
