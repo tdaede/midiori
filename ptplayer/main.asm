@@ -69,6 +69,13 @@ bssloop:
 	trap	#$F
 	tst.l	d0
 	bne.s	done ; installation failed
+	; setup ctrl-C handler
+	; this does not need to be restored as the OS manages this per-process
+	; DOS	_INTVCS(vec(_CTRLVC), ctrlc_handler)
+	pea	ctrlc_handler(pc)
+	move.w	#$FFF1,-(sp)
+	dc.w	$FF25
+	addq.l	#6,sp
 	; load MOD
 	lea	modfile,a0
 	moveq.l	#0,d0
@@ -90,13 +97,13 @@ bssloop:
 	jsr	display
 .2:	btst.b	#4,$e88001 ; wait vbl
 	bne.s	.2
-
 	; IOCS	_BITSNS()
 	moveq.l	#0,d1
 	moveq.l	#$4,d0
 	trap	#$F
 	btst	#1,d0
 	beq.s	.1
+ctrlc_handler:
 	; disable OPM timer
 	jsr	dis_opm_timerb
 	; IOCS _OPMINTST(NULL)
