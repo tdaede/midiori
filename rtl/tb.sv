@@ -2,20 +2,18 @@
 
 module tb;
   logic clk24;
+  logic clk20;
   logic clk16;
   logic clk10;
   wire [23:1] ab;
   wire [15:0] db;
   tri1        as_n;
-  logic       as_drv_n;
   tri1        lds_n;
-  logic       lds_drv_n;
   tri1        uds_n;
-  logic       uds_drv_n;
   tri1        rw;
-  logic       rw_drv_n;
   tri1        dtack_n;
   logic       dtack_drv_n;
+  logic       berr_n;
   logic       iddir;
   logic       irq2_n;
   logic       irq4_n;
@@ -28,6 +26,7 @@ module tb;
   logic       addr_dir;
   logic       data_dir;
   logic       xltr_oe_n;
+  logic       exown_n;
   logic       exown_drv_n;
   logic       expcl_n;
   logic       exreq_drv_n;
@@ -37,6 +36,10 @@ module tb;
   logic       lrck;
   logic       sdti;
 
+  logic [22:21] ram_a;
+  logic ram_oe_n;
+  logic ram_ce_n;
+
   logic [23:1] tb_addr;
   logic [15:0] tb_data;
   logic tb_lds_n, tb_uds_n, tb_as_n, tb_rw, tb_dtack_n;
@@ -45,10 +48,10 @@ module tb;
   assign ab = (tb_master) ? tb_addr : 'z;
   assign db = (rw ^ tb_master) ? tb_data : 'z;
 
-  assign as_n = (!as_drv_n) ? 1'b0 : tb_as_n;
-  assign lds_n = (!lds_drv_n) ? 1'b0 : tb_lds_n;
-  assign uds_n = (!uds_drv_n) ? 1'b0 : tb_uds_n;
-  assign rw = (!rw_drv_n) ? 1'b0 : tb_rw;
+  assign as_n = tb_as_n;
+  assign lds_n = tb_lds_n;
+  assign uds_n = tb_uds_n;
+  assign rw = tb_rw;
   assign dtack_n = (!dtack_drv_n) ? 1'b0 : tb_dtack_n;
 
 
@@ -134,6 +137,8 @@ module tb;
     repeat (32) @(posedge clk10);
     exreset_n = 1'b1;
     repeat (32) @(posedge clk10);
+    write_reg(8'h82, 16'h0001); // disable DMA
+    repeat (32) @(posedge clk10);
     write_reg(8'h80, 16'h00FF); // reset the channels
     repeat (32) @(posedge clk10);
     write_reg(8'h82, 16'h0000); // enable DMA
@@ -178,8 +183,12 @@ module tb;
           @(posedge clk10);
         end
       end else begin
-        read_reg(4'h2, rd_tmp);
-        if(rd_tmp & 1) $finish;
+        write_reg(8'h82, 16'h0001); // DMAINH
+        repeat (32) @(posedge clk10);
+        write_reg(8'h82, 16'h0000); // DMAINH
+        repeat (32) @(posedge clk10);
+        //read_reg(4'h2, rd_tmp);
+        //if(rd_tmp & 1) $finish;
         @(posedge clk10);
       end
     end
