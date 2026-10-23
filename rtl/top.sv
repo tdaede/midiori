@@ -23,7 +23,8 @@ module top(input wire         clk24,
            input wire         exreset_n,
            output logic       br_n,
            input wire         bg_n,
-           output logic       bgack_n,
+           input wire         bgack_n,
+           output logic       bgack_drv_n,
            output logic       addr_dir,
            output logic       data_dir,
            output logic       xltr_oe_n,
@@ -345,7 +346,7 @@ module top(input wire         clk24,
       biu_data_vld   <= 1'b0;
       br_n           <= 1'b1;
       as_drv_n       <= 1'b1;
-      bgack_n        <= 1'b1;
+      bgack_drv_n        <= 1'b1;
       xltr_oe_n      <= 1'b1;
       reg_sel        <= '0;
       biu_master_ack <= '0;
@@ -385,7 +386,7 @@ module top(input wire         clk24,
             // If bus granted and no txn in-progress, transition to master.
             // Acknowledge the bus grant, we now control the bus
             card_is_master <= 1'b1;
-            bgack_n <= 1'b0;
+            bgack_drv_n <= 1'b0;
             bus_fsm_state <= MASTER_GRANT_WAIT;
           end
         end
@@ -482,7 +483,7 @@ module top(input wire         clk24,
         end
         MASTER_DONE: begin
           biu_done_ack <= 1'b1;
-          bgack_n <= 1'b1;
+          bgack_drv_n <= 1'b1;
           bus_fsm_state <= IDLE;
         end
       endcase

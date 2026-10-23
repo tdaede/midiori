@@ -60,6 +60,7 @@ set_io xltr_oe_n 25
 set_io br_n 113
 set_io bg_n 121
 set_io bgack_n 120
+set_io bgack_drv_n 107
 set_io exown_n 128
 set_io exown_drv_n 114
 set_io exreq_drv_n 117

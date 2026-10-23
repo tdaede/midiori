@@ -23,6 +23,7 @@ module tb;
   logic       br_n;
   logic       bg_n;
   logic       bgack_n;
+  logic       bgack_drv_n;
   logic       addr_dir;
   logic       data_dir;
   logic       xltr_oe_n;
@@ -47,6 +48,8 @@ module tb;
   logic tb_master;
   assign ab = (tb_master) ? tb_addr : 'z;
   assign db = (rw ^ tb_master) ? tb_data : 'z;
+
+  assign bgack_n = bgack_drv_n;
 
   assign as_n = tb_as_n;
   assign lds_n = tb_lds_n;
