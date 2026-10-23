@@ -1,10 +1,10 @@
 MINIMAL = 1
 NO_TIMERS = 1
 
-;CARD_BASE = $EAFA00
+CARD_BASE = $EAFA00
 
 ; for watching writes in emulator
-CARD_BASE = $200000
+;CARD_BASE = $200000
 
 OPM_STAT = $E90003
 
@@ -12,7 +12,7 @@ OPM_STAT = $E90003
 _start:
 	lea	stack_base,sp
 	; clear BSS
-	lea	(bss),a0
+	lea	(sbss),a0
 	move.l	#ebss,d0
 	sub.l	a0,d0
 	lsr.l	#2,d0
@@ -136,8 +136,8 @@ done:
 	dc.w	$FF20
 	move.w	#$00FF,-(sp)
 	move.w	#$6,-(sp)
-	addq.l	#4,sp
 	dc.w	$FF0C ; DOS _KFLUSH
+	addq.l	#4,sp
 exit:
 	; DOS _EXIT
 	dc.w	$FF00
@@ -400,7 +400,7 @@ ptab:
 	include ptab.asm
 
 	bss
-bss:
+sbss:
 modfile:
 	ds.w	$40000
 stack_buf:

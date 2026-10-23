@@ -3,18 +3,16 @@
 `include "commands.svh"
 
 module top(input wire         clk24,
+           input wire         clk20,
            input wire         clk16,
            input wire         clk10,
            inout wire [23:1]  ab,
            inout wire [15:0]  db,
-           input wire         as_n,
-           output logic       as_drv_n,
-           input wire         lds_n,
-           output logic       lds_drv_n,
-           input wire         uds_n,
-           output logic       uds_drv_n,
-           input wire         rw,
-           output logic       rw_drv_n,
+           inout wire         as_n,
+           inout wire         lds_n,
+           inout wire         uds_n,
+           inout wire         rw,
+           input wire         berr_n,
            input wire         dtack_n,
            output logic       dtack_drv_n,
            input wire         iddir,
@@ -29,6 +27,7 @@ module top(input wire         clk24,
            output logic       addr_dir,
            output logic       data_dir,
            output logic       xltr_oe_n,
+           input logic        exown_n,
            output logic       exown_drv_n,
            output logic       expcl_n,
            output logic       exreq_drv_n,
@@ -36,7 +35,10 @@ module top(input wire         clk24,
            output wire        bick,
            output wire        smute,
            output wire        lrck,
-           output wire        sdti);
+           output wire        sdti,
+           output wire [22:21] ram_a,
+           output wire        ram_oe_n,
+           output wire        ram_ce_n);
 
   localparam logic [23:0] BASE_ADDRESS = 24'hEAFA00;
 
@@ -58,6 +60,11 @@ module top(input wire         clk24,
   logic biu_addr_req;
   logic [7:0] cmd_done;
   wire [7:0] fetch_active;
+
+  // TODO: ram control
+  assign ram_oe_n = 1'b1;
+  assign ram_ce_n = 1'b1;
+  assign ram_a = '0;
 
   // latch the register selector when we have a new transfer
   logic [7:0] reg_sel;
@@ -213,6 +220,12 @@ module top(input wire         clk24,
   // simple input, tristate output
   localparam SIMPLE_IN_TRI_OUT = 6'b1010_01;
   localparam SIMPLE_IN_REG_OUT = 6'b1010_01;
+
+  wire as_out_n, as_in_n;
+  wire lds_out_n, lds_in_n;
+  wire uds_out_n, uds_in_n;
+  wire rw_out, rw_in;
+
   /* verilator lint_off PINMISSING */
   generate
     for(genvar i = 1; i <= $bits(ab); i++) begin
@@ -249,10 +262,33 @@ module top(input wire         clk24,
            .OUTPUT_ENABLE(1'b1),
            .OUTPUT_CLK(clk24),
 	       .PACKAGE_PIN(lrck));
+
+  // bus control signals
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_TRI_OUT))
+  as_io (.D_OUT_0(as_out_n),
+	     .OUTPUT_ENABLE(!addr_dir),
+	     .PACKAGE_PIN(as_n),
+	     .D_IN_0(as_in_n));
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_TRI_OUT))
+  lds_io (.D_OUT_0(lds_out_n),
+	      .OUTPUT_ENABLE(!addr_dir),
+	      .PACKAGE_PIN(lds_n),
+	      .D_IN_0(lds_in_n));
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_TRI_OUT))
+  uds_io (.D_OUT_0(uds_out_n),
+	      .OUTPUT_ENABLE(!addr_dir),
+	      .PACKAGE_PIN(uds_n),
+	      .D_IN_0(uds_in_n));
+  SB_IO #(.PIN_TYPE(SIMPLE_IN_TRI_OUT))
+  rw_io (.D_OUT_0(rw_out),
+	     .OUTPUT_ENABLE(!addr_dir),
+	     .PACKAGE_PIN(rw),
+	     .D_IN_0(rw_in));
+
   /* verilator lint_on PINMISSING */
 
   // we never write
-  assign rw_drv_n = 1'b1;
+  assign rw_out = 1'b1;
 
   // ensure we can't accidentally select ourselves via a wayward DMA
   // TODO: need to handle elsewhere as we don't observe BGACK and won't get a
@@ -266,7 +302,7 @@ module top(input wire         clk24,
   // AS is synchronized but the bus handshake needs a delayed copy to match the
   // DTACK timing so we can follow them together.
   wire as_n_sync;
-  sync #(.N(2)) as_sync_gen(.clk(clk10), .d(as_n), .q(as_n_sync));
+  sync #(.N(2)) as_sync_gen(.clk(clk10), .d(as_in_n), .q(as_n_sync));
 
   // This synchronizer must be 1 flop longer than AS/DTACK to work around a bug
   // in the XVI's CDC: In 16MHz mode, assertion of AS may be missed until a
@@ -275,12 +311,12 @@ module top(input wire         clk24,
   wire bg_n_sync;
   sync #(.N(3)) bg_sync_gen(.clk(clk10), .d(bg_n), .q(bg_n_sync));
 
-  // Address is not CDCed so we need to qualify it on the synched AS. There
+  // Address is not CDCed so we need to qualify it on the synced AS. There
   // may be a way to do this with fewer delays but I have yet to find one that
   // works. This also means we must wait for this to clear out after each slave
   // access.
   wire card_slave_en;
-  sync cs_sync_gen (.clk(clk10), .d(!as_n & cardsel), .q(card_slave_en));
+  sync cs_sync_gen (.clk(clk10), .d(!as_in_n & cardsel), .q(card_slave_en));
 
   logic [15:0] data_out_reg;
   assign data_out = data_out_reg;
@@ -288,11 +324,15 @@ module top(input wire         clk24,
   // needs to be combinational so we respond fast enough
   // TODO: may need qualification with card address select to work at 24MHz
   // TODO: awful hack to deal with backend command status
-  assign dtack_drv_n = !(!as_n && bus_fsm_state == SLAVE_WAIT0);
+  assign dtack_drv_n = !(!as_in_n && bus_fsm_state == SLAVE_WAIT0);
 
   // we only access full words
-  assign lds_drv_n = as_drv_n;
-  assign uds_drv_n = as_drv_n;
+  assign lds_out_n = as_out_n;
+  assign uds_out_n = as_out_n;
+
+  // TODO: get rid of this signal
+  logic as_drv_n;
+  assign as_out_n = as_drv_n;
 
   wire ready_to_master = !br_n & !bg_n_sync & as_n_sync & dtack_n_sync;
 
@@ -333,7 +373,7 @@ module top(input wire         clk24,
             // surrounding ternary assignments of enums, so we just use a
             // conditional.
             // https://github.com/steveicarus/iverilog/issues/280
-            if(rw) bus_fsm_state <= SLAVE_READ;
+            if(rw_in) bus_fsm_state <= SLAVE_READ;
             else bus_fsm_state <= SLAVE_WRITE;
           end else if(ready_to_master) begin
             // We aren't allowed to deassert BR once asserted, so we go through
@@ -362,7 +402,7 @@ module top(input wire         clk24,
         end
         SLAVE_WRITE: begin
           // wait for at least one strobe and ability to accept command
-          if(!(lds_n & uds_n) && (!backend_wait_cmd || backend_cmd_rdy)) begin
+          if(!(lds_in_n & uds_in_n) && (!backend_wait_cmd || backend_cmd_rdy)) begin
             // register write
             biu_data <= data_in;
             write_pulse <= 1'b1;
@@ -373,7 +413,7 @@ module top(input wire         clk24,
           // DTACK asserted here via combinational logic above
           write_pulse <= 1'b0;
           // wait for AS deassertion
-          if(as_n) begin
+          if(as_in_n) begin
             // now we can deassert DTACK and end the bus cycle
             xltr_oe_n <= 1'b1;
             bus_fsm_state <= SLAVE_WAIT1;
