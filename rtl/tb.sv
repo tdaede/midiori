@@ -36,6 +36,7 @@ module tb;
   logic       smute;
   logic       lrck;
   logic       sdti;
+  wire [2:1] dip;
 
   logic [22:21] ram_a;
   logic ram_oe_n;
@@ -57,10 +58,48 @@ module tb;
   assign rw = tb_rw;
   assign dtack_n = (!dtack_drv_n) ? 1'b0 : tb_dtack_n;
 
+  assign dip = 2'b10;
 
   assign clk16 = 1'b0;
 
   localparam logic [23:0] BASE_ADDR = 24'hEAFA00;
+
+  task read_mem(input logic [23:1] addr, output logic [15:0] data);
+    assert(tb_master);
+    tb_addr    = addr;
+    tb_rw      = 1'b1;
+    tb_lds_n   = '0;
+    tb_uds_n   = '0;
+    tb_as_n    = '0;
+    @(negedge dtack_n);
+    data       = db;
+    tb_addr    = 'z;
+    tb_as_n    = 'z;
+    tb_rw      = 'z;
+    tb_lds_n   = 'z;
+    tb_uds_n   = 'z;
+    @(posedge dtack_n);
+    @(posedge clk10);
+  endtask
+
+  task write_mem(input logic [23:1] addr, input logic [15:0] data);
+    assert(tb_master);
+    tb_addr    = addr;
+    tb_data    = data;
+    tb_rw      = 1'b0;
+    tb_lds_n   = '0;
+    tb_uds_n   = '0;
+    tb_as_n    = '0;
+    @(negedge dtack_n);
+    tb_addr    = 'z;
+    tb_as_n    = 'z;
+    tb_rw      = 'z;
+    tb_lds_n   = 'z;
+    tb_uds_n   = 'z;
+    @(posedge dtack_n);
+    @(posedge clk10);
+  endtask
+
 
   task write_reg(input logic [7:0] reg_num, input logic [15:0] data);
     assert(tb_master);
@@ -80,7 +119,6 @@ module tb;
   endtask
 
   task read_reg(input logic [3:0] reg_num, output logic [15:0] data);
-    assert(tb_master);
     tb_addr    = BASE_ADDR[23:1] | reg_num;
     tb_rw      = 1'b1;
     tb_lds_n   = '0;
@@ -140,13 +178,15 @@ module tb;
     repeat (32) @(posedge clk10);
     exreset_n = 1'b1;
     repeat (32) @(posedge clk10);
+    write_mem(23'h100000, 16'hFFFF);
+    repeat (32) @(posedge clk10);
     write_reg(8'h82, 16'h0001); // disable DMA
     repeat (32) @(posedge clk10);
     write_reg(8'h80, 16'h00FF); // reset the channels
     repeat (32) @(posedge clk10);
     write_reg(8'h82, 16'h0000); // enable DMA
     repeat (32) @(posedge clk10);
-    write_reg(8'h00, 16'h0008); // addr hi
+    write_reg(8'h00, 16'h0020); // addr hi
     repeat (32) @(posedge clk10);
     write_reg(8'h01, 16'h0000); // addr lo
     repeat (32) @(posedge clk10);
@@ -186,6 +226,8 @@ module tb;
           @(posedge clk10);
         end
       end else begin
+        read_mem(23'h100000, rd_tmp);
+        repeat (32) @(posedge clk10);
         write_reg(8'h82, 16'h0001); // DMAINH
         repeat (32) @(posedge clk10);
         write_reg(8'h82, 16'h0000); // DMAINH

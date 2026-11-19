@@ -38,8 +38,10 @@ module top(input wire         clk24,
            output wire        lrck,
            output wire        sdti,
            output wire [22:21] ram_a,
-           output wire        ram_oe_n,
-           output wire        ram_ce_n);
+           output wire         ram_oe_n,
+           output wire         ram_ce_n,
+           // this is really just an input but lint is spooked by the IOB driver
+           inout wire [2:1]    dip);
 
   localparam logic [23:0] BASE_ADDRESS = 24'hEAFA00;
 
@@ -61,11 +63,6 @@ module top(input wire         clk24,
   logic biu_addr_req;
   logic [7:0] cmd_done;
   wire [7:0] fetch_active;
-
-  // TODO: ram control
-  assign ram_oe_n = 1'b1;
-  assign ram_ce_n = 1'b1;
-  assign ram_a = '0;
 
   // latch the register selector when we have a new transfer
   logic [7:0] reg_sel;
@@ -107,8 +104,10 @@ module top(input wire         clk24,
   // TODO: clean up
   wire backend_wait_cmd = backend_cmd && cmd_sel != 3'h4;
   wire frontend_cmd = ~global_cmd & ~reg_sel[3];
+  wire backend_cmd_rdy; // will be driven later
   wire backend_cmd_vld = (write_pulse & (backend_cmd | global_cmd)) |
        biu_data_vld;
+  wire cmd_rdy = !backend_wait_cmd | backend_cmd_rdy;
   logic [2:0] cmd_enc;
   always_comb begin
     cmd_enc = 'x;
@@ -171,7 +170,6 @@ module top(input wire         clk24,
                .biu_done_req,
                .biu_done_ack);
 
-  wire backend_cmd_rdy;
   sample_fifo #(.LOGDEPTH(QUEUE_LOGDEPTH))
   sample_fifo(.clk10,
               .rst10_n,
@@ -204,6 +202,11 @@ module top(input wire         clk24,
   assign exreq_drv_n = 1'b1;
 
   logic card_is_master;
+  // ensure we can't accidentally select ourselves via a wayward DMA
+  // TODO: need to handle elsewhere as we don't observe BGACK and won't get a
+  // timeout failure
+  wire cardsel = !card_is_master && addr_in[23:9] == BASE_ADDRESS[23:9];
+
   // less ambiguous name
   wire data_dir_in = card_is_master | iddir;
   assign data_dir = data_dir_in | !exreset_n;
@@ -218,14 +221,19 @@ module top(input wire         clk24,
   assign fc = (card_is_master) ? 3'b101 : 3'b111;
 
   // output management
-  // simple input, tristate output
+  localparam REG_IN_NO_OUT  = 6'b0000_00;
   localparam SIMPLE_IN_TRI_OUT = 6'b1010_01;
+  // TODO: this is the same as TRI, woops!
   localparam SIMPLE_IN_REG_OUT = 6'b1010_01;
 
   wire as_out_n, as_in_n;
   wire lds_out_n, lds_in_n;
   wire uds_out_n, uds_in_n;
   wire rw_out, rw_in;
+
+  wire [2:1] dip_in;
+
+  wire fpga_data_oe = !data_dir & cardsel;
 
   /* verilator lint_off PINMISSING */
   generate
@@ -240,9 +248,19 @@ module top(input wire         clk24,
     for(genvar i = 0; i < $bits(db); i++) begin
       SB_IO #(.PIN_TYPE(SIMPLE_IN_TRI_OUT))
       data_io (.D_OUT_0(data_out[i]),
-	           .OUTPUT_ENABLE(!data_dir),
+	           .OUTPUT_ENABLE(fpga_data_oe),
 	           .PACKAGE_PIN(db[i]),
 	           .D_IN_0(data_in[i]));
+    end
+
+    // manually instance the DIP IOB so we can enable the pull-up and flop for
+    // timing
+    for(genvar i = 1; i <= $bits(dip); i++) begin
+      SB_IO #(.PIN_TYPE(REG_IN_NO_OUT),
+              .PULLUP(1'b1))
+      dip_io (.PACKAGE_PIN(dip[i]),
+	          .D_IN_0(dip_in[i]),
+              .INPUT_CLK(clk10));
     end
   endgenerate
 
@@ -291,10 +309,24 @@ module top(input wire         clk24,
   // we never write
   assign rw_out = 1'b1;
 
-  // ensure we can't accidentally select ourselves via a wayward DMA
-  // TODO: need to handle elsewhere as we don't observe BGACK and won't get a
-  // timeout failure
-  wire cardsel = !card_is_master && addr_in[23:9] == BASE_ADDRESS[23:9];
+  // TODO: move
+  wire ram_dtack;
+  wire ramsel;
+  // invert order and polarity to match PCB silkscreen
+  wire [1:0] dip_swizzle= ~{dip_in[1], dip_in[2]};
+  psram_ctrl psram_ctrl(.clk10,
+                        .rst10_n,
+                        .dip(dip_swizzle),
+                        .ab(addr_in),
+                        .as_n(as_in_n),
+                        .lds_n(lds_in_n),
+                        .uds_n(uds_in_n),
+                        .rw(rw_in),
+                        .ram_a,
+                        .ram_oe_n,
+                        .ram_ce_n,
+                        .ram_dtack,
+                        .ramsel);
 
   wire dtack_n_sync;
   sync #(.N(2)) dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
@@ -324,8 +356,10 @@ module top(input wire         clk24,
 
   // needs to be combinational so we respond fast enough
   // TODO: may need qualification with card address select to work at 24MHz
+  // Does not seem to matter. How about 030?
   // TODO: awful hack to deal with backend command status
-  assign dtack_drv_n = !(!as_in_n && bus_fsm_state == SLAVE_WAIT0);
+  wire reg_dtack = bus_fsm_state == SLAVE_WAIT0;
+  assign dtack_drv_n = !(!as_in_n && (reg_dtack || ram_dtack));
 
   // we only access full words
   assign lds_out_n = as_out_n;
@@ -337,28 +371,34 @@ module top(input wire         clk24,
 
   wire ready_to_master = !br_n & !bg_n_sync & as_n_sync & dtack_n_sync;
 
+  // Translator is on if X68K wants card access or if ram is selected and we're
+  // not doing a self-read. Card DMA from card RAM must not turn on the
+  // translator as it would drive fight with the card RAM.
+  logic maybe_xltr_oe_n;
+  assign xltr_oe_n = ramsel ? card_is_master : maybe_xltr_oe_n;
+
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
-      write_pulse    <= '0;
-      bus_fsm_state  <= IDLE;
-      card_is_master <= 1'b0;
-      biu_addr_ack   <= 1'b0;
-      biu_data_vld   <= 1'b0;
-      br_n           <= 1'b1;
-      as_drv_n       <= 1'b1;
-      bgack_drv_n        <= 1'b1;
-      xltr_oe_n      <= 1'b1;
-      reg_sel        <= '0;
-      biu_master_ack <= '0;
-      biu_done_ack   <= '0;
+      write_pulse     <= '0;
+      bus_fsm_state   <= IDLE;
+      card_is_master  <= '0;
+      biu_addr_ack    <= '0;
+      biu_data_vld    <= '0;
+      br_n            <= 1'b1;
+      as_drv_n        <= 1'b1;
+      bgack_drv_n     <= 1'b1;
+      maybe_xltr_oe_n <= 1'b1;
+      reg_sel         <= '0;
+      biu_master_ack  <= '0;
+      biu_done_ack    <= '0;
     end else begin
-      biu_master_ack <= '0;
-      biu_done_ack   <= '0;
+      biu_master_ack  <= '0;
+      biu_done_ack    <= '0;
       // bus FSM control
       case(bus_fsm_state)
         IDLE: begin
           // Disable the data bus drivers by default
-          xltr_oe_n <= 1'b1;
+          maybe_xltr_oe_n <= 1'b1;
           // If there is a fetch request, indicate we'd like control of the bus.
           // This latches until we clear it after becoming master.
           // Do not latch this while DMA is disabled.
@@ -368,7 +408,7 @@ module top(input wire         clk24,
             // latch the register register select
             reg_sel <= addr_in[8:1];
             // activate the data bus drivers early
-            xltr_oe_n <= 1'b0;
+            maybe_xltr_oe_n <= 1'b0;
             // TODO: do we need to synchronize RW?
             // Icarus has an... interesting interpretation of the spec
             // surrounding ternary assignments of enums, so we just use a
@@ -403,7 +443,7 @@ module top(input wire         clk24,
         end
         SLAVE_WRITE: begin
           // wait for at least one strobe and ability to accept command
-          if(!(lds_in_n & uds_in_n) && (!backend_wait_cmd || backend_cmd_rdy)) begin
+          if(!(lds_in_n & uds_in_n) && cmd_rdy) begin
             // register write
             biu_data <= data_in;
             write_pulse <= 1'b1;
@@ -416,7 +456,7 @@ module top(input wire         clk24,
           // wait for AS deassertion
           if(as_in_n) begin
             // now we can deassert DTACK and end the bus cycle
-            xltr_oe_n <= 1'b1;
+            maybe_xltr_oe_n <= 1'b1;
             bus_fsm_state <= SLAVE_WAIT1;
           end
         end
@@ -438,7 +478,7 @@ module top(input wire         clk24,
           biu_master_ack <= 1'b1;
           if(bg_n_sync) begin
             // deassert the bus request and hold acknowledge until done
-            xltr_oe_n <= 1'b0;
+            maybe_xltr_oe_n <= 1'b0;
             bus_fsm_state <= MASTER_ADDRESS_WAIT;
           end
         end
@@ -477,7 +517,7 @@ module top(input wire         clk24,
         MASTER_DONE_WAIT: begin
           // bus mastering complete
           biu_data_vld <= 1'b0; // valid pulse must be cleared
-          xltr_oe_n <= 1'b1;
+          maybe_xltr_oe_n <= 1'b1;
           card_is_master <= 1'b0;
           bus_fsm_state <= MASTER_DONE;
         end
