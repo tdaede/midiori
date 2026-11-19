@@ -1,9 +1,7 @@
 #!/bin/sh
 set -euxo pipefail
 
-yosys -q -p 'synth_ice40 -top top -json top.json' \
-      top.sv edge_detector.sv counter.sv \
-      fifo_ctrl.sv i2s_tx.sv sample_fetch.sv sample_timer.sv sample_fifo.sv \
-      sample_mix.sv sync.sv toggle_sync.sv dff.sv ram256x16.sv
+yosys -q -p 'read_verilog_file_list -f midiori.f;
+      synth_ice40 -top top -json top.json'
 nextpnr-ice40 --hx4k --package tq144 --json top.json --pcf top.pcf --asc top.asc &> pnr.txt
 icepack top.asc top.bin

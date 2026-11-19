@@ -78,6 +78,9 @@ set_io ram_ce_n 76
 set_io ram_a[21] 61
 set_io ram_a[22] 62
 
+set_io dip[1] 73
+set_io dip[2] 74
+
 set_frequency clk10 10
 set_frequency clk16 16
 set_frequency clk20 20
