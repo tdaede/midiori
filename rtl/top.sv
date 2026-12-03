@@ -223,8 +223,7 @@ module top(input wire         clk24,
   // output management
   localparam REG_IN_NO_OUT  = 6'b0000_00;
   localparam SIMPLE_IN_TRI_OUT = 6'b1010_01;
-  // TODO: this is the same as TRI, woops!
-  localparam SIMPLE_IN_REG_OUT = 6'b1010_01;
+  localparam SIMPLE_IN_REG_OUT = 6'b0101_01;
 
   wire as_out_n, as_in_n;
   wire lds_out_n, lds_in_n;
@@ -233,6 +232,7 @@ module top(input wire         clk24,
 
   wire [2:1] dip_in;
 
+  wire fpga_addr_oe = !addr_dir;
   wire fpga_data_oe = !data_dir & cardsel;
 
   /* verilator lint_off PINMISSING */
@@ -241,7 +241,7 @@ module top(input wire         clk24,
       // TODO: register the address outputs here to save on LC flops
       SB_IO #(.PIN_TYPE(SIMPLE_IN_TRI_OUT))
       addr_io (.D_OUT_0(addr_out[i]),
-	           .OUTPUT_ENABLE(!addr_dir),
+	           .OUTPUT_ENABLE(fpga_addr_oe),
 	           .PACKAGE_PIN(ab[i]),
 	           .D_IN_0(addr_in[i]));
     end
@@ -268,17 +268,14 @@ module top(input wire         clk24,
   // them to make sure they transition cleanly and with consistent phase
   SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
   bick_io (.D_OUT_0(bick_out),
-           .OUTPUT_ENABLE(1'b1),
            .OUTPUT_CLK(clk24),
 	       .PACKAGE_PIN(bick));
   SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
   sdti_io (.D_OUT_0(sdti_out),
-           .OUTPUT_ENABLE(1'b1),
            .OUTPUT_CLK(clk24),
 	       .PACKAGE_PIN(sdti));
   SB_IO #(.PIN_TYPE(SIMPLE_IN_REG_OUT))
   lrck_io (.D_OUT_0(lrck_out),
-           .OUTPUT_ENABLE(1'b1),
            .OUTPUT_CLK(clk24),
 	       .PACKAGE_PIN(lrck));
 
