@@ -26,7 +26,7 @@
 #define SPI_SS   0x4000
 #define SPI_BUSY 0x8000
 
-#define SPI_CTRL ((unsigned short *)0xECC180)
+#define SPI_CTRL ((volatile unsigned short *)0xECC180)
 
 /* I don't think there's an inline assembler, so... Sorry. */
 static unsigned short disable_irqs_arr[] = {
