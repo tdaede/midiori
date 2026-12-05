@@ -1,4 +1,5 @@
-#include <doslib.h>
+#include <conio.h> /* for getch */
+#include <doslib.h> /* for SUPER */
 #include <stdio.h>
 
 #define FLASH_PAGE_SIZE 0x100
@@ -9,27 +10,32 @@
 #define FLASH_CMD_READ_STATUS    0x05
 #define FLASH_CMD_WRITE_ENABLE   0x06
 #define FLASH_CMD_SECTOR_ERASE   0x20
+#define FLASH_CMD_MFR_DEV_ID     0x9F
+#define FLASH_CMD_RESUME_ID      0xAB
 
 #define FLASH_STATUS_BUSY    0x01
 
 #define BITSTREAM_SIZE 135100U
 
 /* We need to round the size up to the next multiple of the flash page size */
-#define NPAGE ((BITSTREAM_SIZE + FLASH_PAGE_SIZE - 1U)/FLASH_PAGE_SIZE)
-#define BUF_SIZE (NPAGE*FLASH_PAGE_SIZE)
+#define NPAGES ((BITSTREAM_SIZE + FLASH_PAGE_SIZE - 1U)/FLASH_PAGE_SIZE)
+/* For feof() size trick, needs a +1 if BITSTREAM_SIZE%FLASH_PAGE_SIZE == 0 */
+#define EVEN_MULT (BITSTREAM_SIZE%FLASH_PAGE_SIZE == 0)
+#define BUF_SIZE (NPAGES*FLASH_PAGE_SIZE + EVEN_MULT)
 
+#define SPI_SS   0x4000
 #define SPI_BUSY 0x8000
 
 #define SPI_CTRL ((unsigned short *)0xECC180)
 
 /* I don't think there's an inline assembler, so... Sorry. */
 static unsigned short disable_irqs_arr[] = {
-    0x40C0,         /* MOVE.W SR,D0*/
-    0x007C, 0x0700, /* ORI.W #$0700,SR*/
+    0x40C0,         /* MOVE.W SR,D0 */
+    0x007C, 0x0700, /* ORI.W #$0700,SR */
     0x4E75          /* RTS */
 };
 static unsigned short move_to_sr_arr[] = {
-    0x46EF, 0x0006, /* MOVE.W 6(SP),SR*/
+    0x46EF, 0x0006, /* MOVE.W 6(SP),SR */
     0x4E75          /* RTS */
 };
 
@@ -43,8 +49,13 @@ static unsigned short cmd_start(void) {
 }
 
 static void cmd_end(unsigned short sr) {
-    *SPI_CTRL = 0x8000;
+    *SPI_CTRL = SPI_SS;
     MOVE_TO_SR(sr);
+}
+
+static void spi_init(void) {
+    while(*SPI_CTRL & SPI_BUSY);
+    *SPI_CTRL = SPI_SS;
 }
 
 /* returns the byte received while transmitting tx */
@@ -121,7 +132,7 @@ static int flash_verify(unsigned addr, unsigned char *data, unsigned len) {
     return 0;
 }
 
-int upload_bitstream(unsigned char *buf, unsigned len) {
+static int upload_bitstream(unsigned char *buf, unsigned len) {
     unsigned addr, remaining;
     int ssp, err;
 
@@ -129,12 +140,13 @@ int upload_bitstream(unsigned char *buf, unsigned len) {
 
     err = 0;
 
+    spi_init();
+
     /* paranoia */
-    while(*SPI_CTRL & SPI_BUSY);
     flash_wait_ready();
 
     for(addr = 0; addr < len; addr += FLASH_PAGE_SIZE) {
-       remaining = len - addr;
+        remaining = len - addr;
         if(remaining > FLASH_PAGE_SIZE) {
             remaining = FLASH_PAGE_SIZE;
         }
@@ -153,43 +165,44 @@ int upload_bitstream(unsigned char *buf, unsigned len) {
     return err;
 }
 
-int read_flash_info(void) {
+static void read_flash_info(void) {
     unsigned addr, remaining;
     int ssp, err;
     unsigned short sr;
-    unsigned char mfr, dev1, dev2, dev3;
+    unsigned char mfr, dev1, dev2, legacy;
 
     ssp = SUPER(0);
 
     err = 0;
 
-    /* paranoia */
-    while(*SPI_CTRL & SPI_BUSY);
+    spi_init();
 
+    /* Flash may be in deep sleep so we need to wake it up first */
+    /* This command also returns the legacy device ID after 3 dummy bytes */
     sr = cmd_start();
-    spi_tx(0xAB);
+    spi_tx(FLASH_CMD_RESUME_ID);
     spi_tx(0);
     spi_tx(0);
     spi_tx(0);
-    dev3 = spi_tx(0);
+    legacy = spi_tx(0);
     cmd_end(sr);
     sr = cmd_start();
-    spi_tx(0x9F);
+    /* the other ID bytes are read normally */
+    spi_tx(FLASH_CMD_MFR_DEV_ID);
     mfr = spi_tx(0);
     dev1 = spi_tx(0);
     dev2 = spi_tx(0);
     cmd_end(sr);
     SUPER(ssp);
 
-    printf("Flash ID mfr=0x%02x dev1=0x%02x dev2=0x%02x dev3=0x%02x\n",
-           mfr, dev1, dev2, dev3);
-    return 0;
+    printf("Flash ID mfr=0x%02x dev1=0x%02x dev2=0x%02x legacy=0x%02x\n",
+           mfr, dev1, dev2, legacy);
 }
 
 int main(int argc, char *argv[]) {
     static unsigned char buf[BUF_SIZE];
-    int err, nbytes;
     FILE *f;
+    int err, nbytes;
 
     read_flash_info();
 
@@ -205,20 +218,26 @@ int main(int argc, char *argv[]) {
     }
 
     err = 0;
+    /* buf guaranteed to be larger than BITSTREAM_SIZE by at least 1 byte */
     nbytes = fread(buf, 1, sizeof(buf), f);
     if(nbytes == BITSTREAM_SIZE && feof(f)) {
-        if(upload_bitstream(buf, (unsigned)nbytes) == 0) {
-            printf("Gateware update successful, reset to apply!\n");
-        } else {
-            printf("Gateware update failed. "
-                 "Set recovery DIP = ON and retry.\n");
+        printf("FPGA bitstream will be updated.\n"
+               "Press 'y' to continue or any other key to abort.\n");
+        if(getch() == 'y') {
+            if(upload_bitstream(buf, (unsigned)nbytes) == 0) {
+                printf("Gateware update successful, power cycle to apply!\n");
+            } else {
+                printf("Gateware update failed. "
+                       "Set recovery DIP = ON and retry.\n");
+            }
         }
     } else {
         if(ferror(f)) {
             printf("Error reading input file\n");
         } else {
-            printf("Incorrect input file size: expected %u, got %u\n",
-                   BITSTREAM_SIZE, nbytes);
+            /* Don't bother printing the size we got as it as it won't be
+               different for any inputs that are too long. */
+            printf("Incorrect input file size: expected %u\n", BITSTREAM_SIZE);
         }
         err = 1;
     }

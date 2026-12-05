@@ -23,7 +23,7 @@ module spi_master(input wire clk10,
   assign ss = cs;
 
   wire active = |count;
-  assign rdata = {active, 7'h0, sr};
+  assign rdata = {active, cs, 6'h00, sr};
 
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
@@ -34,7 +34,7 @@ module spi_master(input wire clk10,
       if(we) begin
         // sr[7] technically does not need to be initialized
         sr <= wdata[7:0];
-        cs <= wdata[15];
+        cs <= wdata[14];
         dout <= wdata[7];
       end
       // update output on negedge
