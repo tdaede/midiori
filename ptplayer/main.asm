@@ -1,7 +1,7 @@
 MINIMAL = 1
 NO_TIMERS = 1
 
-CARD_BASE = $EAFA00
+CARD_BASE = $ECC000
 
 ; for watching writes in emulator
 ;CARD_BASE = $200000
@@ -133,11 +133,11 @@ done:
 	moveq.l	#$1E,d0
 	trap	#$F
 	; leave supervisor mode
+	; old SSP is already at current SP
 	dc.w	$FF20
 	move.w	#$00FF,-(sp)
 	move.w	#$6,-(sp)
 	dc.w	$FF0C ; DOS _KFLUSH
-	addq.l	#4,sp
 exit:
 	; DOS _EXIT
 	dc.w	$FF00

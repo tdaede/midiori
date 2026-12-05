@@ -8,10 +8,12 @@ module top(input wire         clk24,
            input wire         clk10,
            inout wire [23:1]  ab,
            inout wire [15:0]  db,
+           // M68K interface
            inout wire         as_n,
            inout wire         lds_n,
            inout wire         uds_n,
            inout wire         rw,
+           output logic [2:0] fc,
            input wire         berr_n,
            input wire         dtack_n,
            output logic       dtack_drv_n,
@@ -25,25 +27,33 @@ module top(input wire         clk24,
            input wire         bg_n,
            input wire         bgack_n,
            output logic       bgack_drv_n,
+           // Bus drivers
            output logic       addr_dir,
            output logic       data_dir,
            output logic       xltr_oe_n,
+           // DMAC
            input logic        exown_n,
            output logic       exown_drv_n,
            output logic       expcl_n,
            output logic       exreq_drv_n,
-           output logic [2:0] fc,
+           // DAC
            output wire        bick,
            output wire        smute,
            output wire        lrck,
            output wire        sdti,
+           // PSRAM
            output wire [22:21] ram_a,
            output wire         ram_oe_n,
            output wire         ram_ce_n,
+           // SPI
+           output wire         ss,
+           output wire         sck,
+           output wire         si,
+           input wire          so,
            // this is really just an input but lint is spooked by the IOB driver
            inout wire [2:1]    dip);
 
-  localparam logic [23:0] BASE_ADDRESS = 24'hEAFA00;
+  localparam logic [23:0] BASE_ADDRESS = 24'hECC000;
 
   localparam QUEUE_LOGDEPTH = 4;
 
@@ -96,14 +106,14 @@ module top(input wire         clk24,
   // pulse for command valid, held until acceptance (may be implicit)
   logic write_pulse;
   // command encoding
-  wire global_cmd = reg_sel[7];
+  wire global_cmd = reg_sel[7:6] == 2'b10;
+  wire spi_cmd = reg_sel[7:6] == 2'b11;
   wire [2:0] cmd_sel = reg_sel[2:0];
-
-  wire backend_cmd = ~global_cmd & reg_sel[3];
+  wire backend_cmd = ~global_cmd & ~spi_cmd & reg_sel[3];
   // no need to wait for FIFO push
   // TODO: clean up
   wire backend_wait_cmd = backend_cmd && cmd_sel != 3'h4;
-  wire frontend_cmd = ~global_cmd & ~reg_sel[3];
+  wire frontend_cmd = ~global_cmd & ~spi_cmd & ~reg_sel[3];
   wire backend_cmd_rdy; // will be driven later
   wire backend_cmd_vld = (write_pulse & (backend_cmd | global_cmd)) |
        biu_data_vld;
@@ -134,6 +144,8 @@ module top(input wire         clk24,
   assign cmd_stop = write_pulse && reg_sel == 8'h80;
   assign cmd_start = write_pulse && reg_sel == 8'h81;
   wire cmd_dmaset = write_pulse && reg_sel == 8'h82;
+  wire cmd_spictrl = write_pulse && reg_sel == 8'hC0;
+
   wire dma_disable;
   dff dma_disable_ff(.clk(clk10),
                      .rst_n(rst10_n),
@@ -325,6 +337,18 @@ module top(input wire         clk24,
                         .ram_dtack,
                         .ramsel);
 
+  // wired to flash for in-system programming
+  wire [15:0] spi_rdata;
+  spi_master spi_master(.clk10,
+                        .rst10_n,
+                        .we(cmd_spictrl),
+                        .wdata(biu_data),
+                        .rdata(spi_rdata),
+                        .sck,
+                        .ss,
+                        .si,
+                        .so);
+
   wire dtack_n_sync;
   sync #(.N(2)) dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
 
@@ -406,7 +430,6 @@ module top(input wire         clk24,
             reg_sel <= addr_in[8:1];
             // activate the data bus drivers early
             maybe_xltr_oe_n <= 1'b0;
-            // TODO: do we need to synchronize RW?
             // Icarus has an... interesting interpretation of the spec
             // surrounding ternary assignments of enums, so we just use a
             // conditional.
@@ -430,7 +453,9 @@ module top(input wire         clk24,
         SLAVE_READ: begin
           // no need to wait for strobes
           case(reg_sel)
-            8'h2: data_out_reg <= {8'h00, cmd_done};
+            8'h00: data_out_reg <= 16'hCAFE; // TODO: version
+            8'h02: data_out_reg <= {8'h00, cmd_done};
+            8'hC0: data_out_reg <= spi_rdata;
             default: data_out_reg <= 16'hBEEF; // Unimplemented
           endcase
           // TODO: if for some deranged reason we want to support the atomic

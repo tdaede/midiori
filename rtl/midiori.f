@@ -1,0 +1,15 @@
+top.sv
+edge_detector.sv
+counter.sv
+fifo_ctrl.sv
+i2s_tx.sv
+sample_fetch.sv
+sample_timer.sv
+sample_fifo.sv
+sample_mix.sv
+sync.sv
+toggle_sync.sv
+dff.sv
+ram256x16.sv
+psram_ctrl.sv
+spi_master.sv

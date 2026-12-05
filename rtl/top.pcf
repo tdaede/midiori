@@ -78,6 +78,11 @@ set_io ram_ce_n 76
 set_io ram_a[21] 61
 set_io ram_a[22] 62
 
+set_io si 67
+set_io so 68
+set_io sck 70
+set_io ss 71
+
 set_io dip[1] 73
 set_io dip[2] 74
 

@@ -38,6 +38,11 @@ module tb;
   logic       sdti;
   wire [2:1] dip;
 
+  wire sck;
+  wire ss;
+  wire si;
+  wire so = '1;
+
   logic [22:21] ram_a;
   logic ram_oe_n;
   logic ram_ce_n;
@@ -62,7 +67,7 @@ module tb;
 
   assign clk16 = 1'b0;
 
-  localparam logic [23:0] BASE_ADDR = 24'hEAFA00;
+  localparam logic [23:0] BASE_ADDR = 24'hECC000;
 
   task read_mem(input logic [23:1] addr, output logic [15:0] data);
     assert(tb_master);
@@ -178,8 +183,6 @@ module tb;
     repeat (32) @(posedge clk10);
     exreset_n = 1'b1;
     repeat (32) @(posedge clk10);
-    write_mem(23'h100000, 16'hFFFF);
-    repeat (32) @(posedge clk10);
     write_reg(8'h82, 16'h0001); // disable DMA
     repeat (32) @(posedge clk10);
     write_reg(8'h80, 16'h00FF); // reset the channels
@@ -197,6 +200,16 @@ module tb;
     write_reg(8'h08, 16'h5554); // period
     repeat (32) @(posedge clk10);
     write_reg(8'h09, 9'h080); // volume
+    repeat (32) @(posedge clk10);
+    write_reg(8'hC0, 16'h009F); // SPI
+    repeat (32) @(posedge clk10);
+    write_reg(8'hC0, 16'h0000);
+    repeat (32) @(posedge clk10);
+    write_reg(8'hC0, 16'h0000);
+    repeat (32) @(posedge clk10);
+    write_reg(8'hC0, 16'h0000);
+    repeat (32) @(posedge clk10);
+    write_reg(8'hC0, 16'h8000);
     repeat (32) @(posedge clk10);
     // write_reg(8'h0B, 16'h0000); // format
     // repeat (32) @(posedge clk10);
@@ -221,13 +234,13 @@ module tb;
       if(!tb_master) begin
         if(!as_n) begin
           tb_slave_access();
-          wait(as_n);
+          @(posedge as_n);
         end else begin
           @(posedge clk10);
         end
       end else begin
-        read_mem(23'h100000, rd_tmp);
-        repeat (32) @(posedge clk10);
+        //read_mem(23'h100000, rd_tmp);
+        //repeat (32) @(posedge clk10);
         write_reg(8'h82, 16'h0001); // DMAINH
         repeat (32) @(posedge clk10);
         write_reg(8'h82, 16'h0000); // DMAINH
