@@ -234,23 +234,23 @@
           ""
         ],
         [
-          "silk_overlap|133278975|168609162|48c5ef9d-1a78-4689-a4cb-2432ae3d084e|82b5170d-9772-4186-b527-83443e14758a",
+          "silk_overlap|133530339|168358237|48c5ef9d-1a78-4689-a4cb-2432ae3d084e|82b5170d-9772-4186-b527-83443e14758a",
           ""
         ],
         [
-          "silk_overlap|135500000|168000000|4b0ebffe-4ab3-4875-acc5-30c588a54970|82b5170d-9772-4186-b527-83443e14758a",
+          "silk_overlap|135500000|168337260|4b0ebffe-4ab3-4875-acc5-30c588a54970|82b5170d-9772-4186-b527-83443e14758a",
           ""
         ],
         [
-          "silk_overlap|141760180|169888674|38d89818-c73a-405d-9d28-20e6ed535f0b|82b5170d-9772-4186-b527-83443e14758a",
+          "silk_overlap|136411779|169235081|38d89818-c73a-405d-9d28-20e6ed535f0b|82b5170d-9772-4186-b527-83443e14758a",
           ""
         ],
         [
-          "silk_overlap|144942121|168020002|40eb38c9-1733-4aff-9b04-3cc78964914e|82b5170d-9772-4186-b527-83443e14758a",
+          "silk_overlap|136750000|168000000|40eb38c9-1733-4aff-9b04-3cc78964914e|82b5170d-9772-4186-b527-83443e14758a",
           ""
         ],
         [
-          "silk_overlap|145000000|168126000|3d05b1ea-8841-4622-95e6-79dc4b385ac7|82b5170d-9772-4186-b527-83443e14758a",
+          "silk_overlap|144942121|168020002|3d05b1ea-8841-4622-95e6-79dc4b385ac7|82b5170d-9772-4186-b527-83443e14758a",
           ""
         ],
         [
@@ -262,19 +262,19 @@
           ""
         ],
         [
-          "silk_overlap|148046699|168936704|8da53a9e-b729-4b3f-99a4-b954970455a2|ca851b84-7ed6-4898-959f-947fb75ccf38",
+          "silk_overlap|147056871|169202314|8da53a9e-b729-4b3f-99a4-b954970455a2|ca851b84-7ed6-4898-959f-947fb75ccf38",
           ""
         ],
         [
-          "silk_overlap|150000000|168834474|18c049d9-05de-42c0-867e-72241c2bfd00|8da53a9e-b729-4b3f-99a4-b954970455a2",
+          "silk_overlap|150000000|168267916|18c049d9-05de-42c0-867e-72241c2bfd00|8da53a9e-b729-4b3f-99a4-b954970455a2",
           ""
         ],
         [
-          "silk_overlap|150764019|169149915|8da53a9e-b729-4b3f-99a4-b954970455a2|fd643724-67b3-4f57-981a-effb7b350387",
+          "silk_overlap|154640159|169444566|8da53a9e-b729-4b3f-99a4-b954970455a2|fd643724-67b3-4f57-981a-effb7b350387",
           ""
         ],
         [
-          "silk_overlap|157979998|169942121|8da53a9e-b729-4b3f-99a4-b954970455a2|a9b21272-fa88-45af-8d1a-c10e3dfb0ec9",
+          "silk_overlap|158000000|168126000|8da53a9e-b729-4b3f-99a4-b954970455a2|a9b21272-fa88-45af-8d1a-c10e3dfb0ec9",
           ""
         ]
       ],
@@ -387,6 +387,7 @@
         {
           "td_allow_use_two_tracks": true,
           "td_curve_segcount": 0,
+          "td_enabled": false,
           "td_height_ratio": 1.0,
           "td_length_ratio": 0.5,
           "td_maxheight": 2.0,
@@ -398,6 +399,7 @@
         {
           "td_allow_use_two_tracks": true,
           "td_curve_segcount": 0,
+          "td_enabled": false,
           "td_height_ratio": 1.0,
           "td_length_ratio": 0.5,
           "td_maxheight": 2.0,
@@ -409,6 +411,7 @@
         {
           "td_allow_use_two_tracks": true,
           "td_curve_segcount": 0,
+          "td_enabled": false,
           "td_height_ratio": 1.0,
           "td_length_ratio": 0.5,
           "td_maxheight": 2.0,
@@ -500,6 +503,10 @@
   "erc": {
     "erc_exclusions": [
       [
+        "lib_symbol_mismatch|546100|-266700|00000000-0000-0000-0000-00005bff029f|00000000-0000-0000-0000-000000000000|||",
+        ""
+      ],
+      [
         "pin_not_driven|2959100|1079500|8bd3702a-9063-4b48-87f6-2b4ac31fbffc|00000000-0000-0000-0000-000000000000|/89a089da-4491-480f-b113-8450a227c3da|/89a089da-4491-480f-b113-8450a227c3da|",
         ""
       ],
@@ -521,6 +528,10 @@
       ],
       [
         "pin_to_pin|1346200|2171700|0e9d4caf-8000-4109-bf81-28f0dc149c64|abc19d42-97d2-472b-a3f5-9fd88fd4f75c|/89a089da-4491-480f-b113-8450a227c3da|/89a089da-4491-480f-b113-8450a227c3da|/89a089da-4491-480f-b113-8450a227c3da",
+        ""
+      ],
+      [
+        "pin_to_pin|1346200|2171700|0e9d4caf-8000-4109-bf81-28f0dc149c65|abc19d42-97d2-472b-a3f5-9fd88fd4f75c|/89a089da-4491-480f-b113-8450a227c3da|/89a089da-4491-480f-b113-8450a227c3da|/89a089da-4491-480f-b113-8450a227c3da",
         ""
       ],
       [
@@ -757,6 +768,7 @@
       "pin_to_pin": "warning",
       "power_pin_not_driven": "error",
       "same_local_global_label": "warning",
+      "same_local_global_power": "warning",
       "similar_label_and_power": "warning",
       "similar_labels": "ignore",
       "similar_power": "warning",
@@ -804,8 +816,8 @@
     "meta": {
       "version": 5
     },
-    "net_colors": null,
-    "netclass_assignments": null,
+    "net_colors": {},
+    "netclass_assignments": {},
     "netclass_patterns": []
   },
   "pcbnew": {
@@ -1004,7 +1016,7 @@
         "uuid": "89a089da-4491-480f-b113-8450a227c3da"
       }
     ],
-    "used_designators": "R18-20,SW1,C42-43,#PWR51,#PWR56-68,#PWR127,Q1-2,U20-21",
+    "used_designators": "#PWR9,#PWR51,#PWR56-72,#PWR127,C42-45,D1-2,Q1-2,R18-23,SW1,U20-21",
     "variants": []
   },
   "sheets": [
