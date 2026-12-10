@@ -174,6 +174,18 @@
           ""
         ],
         [
+          "duplicate_footprints|181000000|56000000|a13414bc-b9eb-49f7-b294-3bbe45f96c8a|5eb306d0-feff-4ef7-824d-806c76212b80",
+          ""
+        ],
+        [
+          "extra_footprint|181000000|172000000|5eb306d0-feff-4ef7-824d-806c76212b80|00000000-0000-0000-0000-000000000000",
+          ""
+        ],
+        [
+          "extra_footprint|181000000|56000000|a13414bc-b9eb-49f7-b294-3bbe45f96c8a|00000000-0000-0000-0000-000000000000",
+          ""
+        ],
+        [
           "silk_edge_clearance|185000000|112680000|b754942f-6f46-40f8-9c6f-d66c3060314a|34ad57b8-fe26-4d2e-b5ae-044627fbc936",
           ""
         ],
@@ -825,7 +837,7 @@
       "gencad": "",
       "idf": "",
       "netlist": "",
-      "plot": "midiori_3.2/",
+      "plot": "midiori_3.3/",
       "pos_files": "",
       "specctra_dsn": "",
       "step": "",
