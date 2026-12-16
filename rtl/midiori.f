@@ -13,3 +13,4 @@ dff.sv
 ram256x16.sv
 psram_ctrl.sv
 spi_master.sv
+mercury.sv

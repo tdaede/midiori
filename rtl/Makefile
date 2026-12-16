@@ -1,0 +1,48 @@
+OUTNAME = top
+BUILDDIR = build
+OUTPATH = $(BUILDDIR)/$(OUTNAME)
+
+DESIGN_DEPS = $(BUILDDIR)/deps
+
+YOSYS_DAT := $(shell yosys-config --datdir)
+
+DOTF = midiori.f
+PCF = midiori.pcf
+JSON = $(OUTPATH).json
+ASC = $(OUTPATH).asc
+BIN = $(OUTPATH).bin
+PNR = midiori_pnr.txt
+SIM = $(OUTPATH).sim
+
+
+.PHONY: bitstream
+bitstream: $(BIN)
+
+.PHONY: clean
+clean:
+	rm -rf build
+
+.PHONY: lint
+lint:
+	verilator --lint-only top.sv -I $(YOSYS_DAT)/ice40/cells_sim.v --top-module top --bbox-unsup lint.vlt --quiet-stats
+
+$(JSON): $(DOTF) | $(BUILDDIR)
+# need to make deps separately because synth path inserts tempfiles
+	yosys -q -E $(DESIGN_DEPS)_tmp -p 'read_verilog_file_list -f $(DOTF);'
+	printf $(JSON) > $(DESIGN_DEPS)
+	cat $(DESIGN_DEPS)_tmp >> $(DESIGN_DEPS)
+	rm $(DESIGN_DEPS)_tmp
+	yosys -q -p 'read_verilog_file_list -f $(DOTF); \
+	synth_ice40 -top $(OUTNAME) -json $(JSON)'
+
+$(ASC) $(PNR): $(JSON) | $(BUILDDIR)
+	nextpnr-ice40 --hx4k --package tq144 --json $(JSON) --pcf $(PCF) \
+	--asc $(ASC) &> $(PNR)
+
+$(BIN): $(ASC) | $(BUILDDIR)
+	icepack $(ASC) $@
+
+$(BUILDDIR):
+	mkdir -p $@
+
+-include $(DESIGN_DEPS)

@@ -49,6 +49,10 @@ bssloop:
 	addq.l	#6,sp
 	move.l	d0,-(sp)
 	lea	CARD_BASE,a6
+	; Ensure mercury DMA requests are stopped
+	move.w	d0,$184(a6)	; mercury mode
+	move.b	d0,$90(a6)	; disable EXREQ
+	move.w	#1,$184(a6)	; pcm8 mode
 	; stop the card
 	move.w	#1,$104(a6)	; disable DMA
 	moveq.l	#0,d0
@@ -117,6 +121,7 @@ ctrlc_handler:
 done:
 	lea	CARD_BASE,a6
 	move.w	#$00FF,$100(a6) ; disable all channels
+	move.w	#0,$184(a6)	; mercury mode
 	; restore address error handler
 	move.l	(sp)+,d0
 	move.w	#$3,-(sp)

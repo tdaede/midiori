@@ -31,6 +31,7 @@ module tb;
   logic       exown_drv_n;
   logic       expcl_n;
   logic       exreq_drv_n;
+  logic       exack_n;
   logic [2:0] fc;
   logic       bick;
   logic       smute;
@@ -121,6 +122,23 @@ module tb;
     tb_lds_n   = 1'bz;
     tb_uds_n   = 1'bz;
     @(posedge dtack_n);
+  endtask // write_reg
+
+  task write_reg_l(input logic [7:0] reg_num, input logic [7:0] data);
+    assert(tb_master);
+    tb_addr    = BASE_ADDR[23:1] | reg_num;
+    tb_data    = data;
+    tb_rw      = '0;
+    tb_lds_n   = '0;
+    tb_uds_n   = '1;
+    tb_as_n    = '0;
+    @(negedge dtack_n);
+    @(posedge clk10);
+    tb_as_n    = 1'bz;
+    tb_rw      = 1'bz;
+    tb_lds_n   = 1'bz;
+    tb_uds_n   = 1'bz;
+    @(posedge dtack_n);
   endtask
 
   task read_reg(input logic [3:0] reg_num, output logic [15:0] data);
@@ -183,6 +201,10 @@ module tb;
     repeat (32) @(posedge clk10);
     exreset_n = 1'b1;
     repeat (32) @(posedge clk10);
+    write_reg_l(8'h48, 8'h90);
+    repeat (32) @(posedge clk10);
+    /*
+    repeat (32) @(posedge clk10);
     write_reg(8'h82, 16'h0001); // disable DMA
     repeat (32) @(posedge clk10);
     write_reg(8'h80, 16'h00FF); // reset the channels
@@ -214,6 +236,7 @@ module tb;
     // write_reg(8'h0B, 16'h0000); // format
     // repeat (32) @(posedge clk10);
     write_reg(8'h81, 16'h0001); // start
+     */
     repeat (32) @(posedge clk10);
     for(int i = 0; i < 40000; i++) begin
       // bus arbitration

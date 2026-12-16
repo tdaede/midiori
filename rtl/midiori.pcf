@@ -68,6 +68,7 @@ set_io fc[0] 90
 set_io fc[1] 91
 set_io fc[2] 93
 set_io expcl_n 94
+set_io exack_n 130
 set_io smute 78
 set_io lrck 79
 set_io sdti 80
