@@ -36,6 +36,7 @@ module top(input wire         clk24,
            output logic       exown_drv_n,
            output logic       expcl_n,
            output logic       exreq_drv_n,
+           input wire         exack_n,
            // DAC
            output wire        bick,
            output wire        smute,
@@ -67,8 +68,10 @@ module top(input wire         clk24,
   logic biu_addr_ack;
   logic [15:0] biu_data;
   logic biu_data_vld;
-  wire [15:0] audio_l;
-  wire [15:0] audio_r;
+  wire [15:0] pcm_l;
+  wire [15:0] pcm_r;
+  wire [15:0] mix_l;
+  wire [15:0] mix_r;
   logic [23:1] biu_fetch_addr;
   logic biu_addr_req;
   logic [7:0] cmd_done;
@@ -76,6 +79,11 @@ module top(input wire         clk24,
 
   // latch the register selector when we have a new transfer
   logic [7:0] reg_sel;
+
+  // latch data strobes for blocks that need byte enables
+  logic [1:0] ds_ff;
+  wire lds_ff = ds_ff[0];
+  wire uds_ff = ds_ff[1];
 
   wire clr_sel = reg_sel == 8'h80;
 
@@ -105,15 +113,17 @@ module top(input wire         clk24,
 
   // pulse for command valid, held until acceptance (may be implicit)
   logic write_pulse;
+  wire pcm8_mode;
+  wire mercury_mode = ~pcm8_mode;
   // command encoding
-  wire global_cmd = reg_sel[7:6] == 2'b10;
-  wire spi_cmd = reg_sel[7:6] == 2'b11;
+  wire global_cmd = pcm8_mode && reg_sel[7:6] == 2'b10;
+  wire meta_cmd = reg_sel[7:6] == 2'b11;
   wire [2:0] cmd_sel = reg_sel[2:0];
-  wire backend_cmd = ~global_cmd & ~spi_cmd & reg_sel[3];
+  wire backend_cmd = pcm8_mode & ~global_cmd & ~meta_cmd & reg_sel[3];
   // no need to wait for FIFO push
   // TODO: clean up
   wire backend_wait_cmd = backend_cmd && cmd_sel != 3'h4;
-  wire frontend_cmd = ~global_cmd & ~spi_cmd & ~reg_sel[3];
+  wire frontend_cmd = pcm8_mode & ~global_cmd & ~meta_cmd & ~reg_sel[3];
   wire backend_cmd_rdy; // will be driven later
   wire backend_cmd_vld = (write_pulse & (backend_cmd | global_cmd)) |
        biu_data_vld;
@@ -141,10 +151,13 @@ module top(input wire         clk24,
     end
   end
 
-  assign cmd_stop = write_pulse && reg_sel == 8'h80;
-  assign cmd_start = write_pulse && reg_sel == 8'h81;
-  wire cmd_dmaset = write_pulse && reg_sel == 8'h82;
+  assign cmd_stop = write_pulse && pcm8_mode && reg_sel == 8'h80;
+  assign cmd_start = write_pulse && pcm8_mode && reg_sel == 8'h81;
+  wire cmd_dmaset = write_pulse && pcm8_mode && reg_sel == 8'h82;
   wire cmd_spictrl = write_pulse && reg_sel == 8'hC0;
+  wire cmd_pcmmode = write_pulse && reg_sel == 8'hC2;
+  // decode the first 256B of PCM space as Mercury regs when in that mode
+  wire cmd_mercury = write_pulse && mercury_mode && !reg_sel[7];
 
   wire dma_disable;
   dff dma_disable_ff(.clk(clk10),
@@ -192,16 +205,16 @@ module top(input wire         clk24,
               .cmd_data(biu_data),
               .cmd_chan,
               .cmd_rdy(backend_cmd_rdy),
-              .audio_l,
-              .audio_r,
+              .audio_l(pcm_l),
+              .audio_r(pcm_r),
               .popped_idx(popped_idx),
               .popped(popped));
 
   wire bick_out, sdti_out, lrck_out;
   i2s_tx i2s_tx(.clk24,
                 .rst24_n,
-                .in_l(audio_l),
-                .in_r(audio_r),
+                .in_l(mix_l),
+                .in_r(mix_r),
                 .smute,
                 .bick(bick_out),
                 .sdti(sdti_out),
@@ -210,8 +223,6 @@ module top(input wire         clk24,
 
   assign irq2_n = 1'b1;
   assign irq4_n = 1'b1;
-  assign expcl_n = 1'b1;
-  assign exreq_drv_n = 1'b1;
 
   logic card_is_master;
   // ensure we can't accidentally select ourselves via a wayward DMA
@@ -349,6 +360,40 @@ module top(input wire         clk24,
                         .si,
                         .so);
 
+  // Mercury Unit emulation
+  wire [15:0] mercury_rdata;
+  wire [15:0] mercury_l, mercury_r;
+  mercury mercury(.clk10,
+                  .rst10_n,
+                  .clk24,
+                  .rst24_n,
+                  .lds(lds_ff),
+                  .uds(uds_ff),
+                  .write_pulse(cmd_mercury),
+                  .addr(reg_sel[6:0]),
+                  .wdata(biu_data),
+                  .rdata(mercury_rdata),
+                  .exreq_n(exreq_drv_n),
+                  .exack_n,
+                  .expcl_n,
+                  .audio_l(mercury_l),
+                  .audio_r(mercury_r));
+
+  // Mercury emulation register banking
+  // Resets into Mercury Unit emulation mode
+  dff mercury_mode_ff(.clk(clk10),
+                      .rst_n(rst10_n),
+                      .en(cmd_pcmmode),
+                      .d(biu_data[0]),
+                      .q(pcm8_mode));
+
+  // Need to sync mercury control bit into audio domain
+  wire mercury_audio;
+  sync mercury_audio_sync(.clk(clk24), .d(mercury_mode), .q(mercury_audio));
+
+  assign mix_l = mercury_audio ? mercury_l : pcm_l;
+  assign mix_r = mercury_audio ? mercury_r : pcm_r;
+
   wire dtack_n_sync;
   sync #(.N(2)) dtack_sync_gen(.clk(clk10), .d(dtack_n), .q(dtack_n_sync));
 
@@ -401,6 +446,7 @@ module top(input wire         clk24,
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
       write_pulse     <= '0;
+      ds_ff           <= '0;
       bus_fsm_state   <= IDLE;
       card_is_master  <= '0;
       biu_addr_ack    <= '0;
@@ -452,12 +498,24 @@ module top(input wire         clk24,
         end
         SLAVE_READ: begin
           // no need to wait for strobes
-          case(reg_sel)
-            8'h00: data_out_reg <= 16'hCAFE; // TODO: version
-            8'h02: data_out_reg <= {8'h00, cmd_done};
-            8'hC0: data_out_reg <= spi_rdata;
-            default: data_out_reg <= 16'hBEEF; // Unimplemented
-          endcase
+          if(!reg_sel[7]) begin
+            // First 256B of register space is banked
+            if(pcm8_mode) begin
+              case(reg_sel)
+                8'h00: data_out_reg <= 16'hCAFE; // TODO: version
+                8'h02: data_out_reg <= {8'h00, cmd_done};
+                default: data_out_reg <= 16'hBEEF; // Unimplemented
+              endcase
+            end else begin
+              data_out_reg <= mercury_rdata;
+            end
+          end else begin
+            case(reg_sel)
+              8'hC0: data_out_reg <= spi_rdata;
+              8'hC2: data_out_reg <= {15'h0000, pcm8_mode};
+              default: data_out_reg <= 16'hBEEF; // Unimplemented
+            endcase
+          end
           // TODO: if for some deranged reason we want to support the atomic
           // RMW cycle, here's where we'd look for the LDS/UDS/RW change and
           // move to the write state
@@ -469,6 +527,7 @@ module top(input wire         clk24,
             // register write
             biu_data <= data_in;
             write_pulse <= 1'b1;
+            ds_ff <= ~{uds_in_n, lds_in_n};
             bus_fsm_state <= SLAVE_WAIT0;
           end
         end

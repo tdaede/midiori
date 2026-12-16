@@ -64,14 +64,12 @@ initloop:
 	.global	_flash_resume_id
 _flash_resume_id:
 	move.l	#SPI_CTRL,a0
+	* 3 dummy transfers, then get legacy ID
+	moveq.l	#3,d1
 	spi_beg	d2
 	spi_txn	#FLASH_CMD_RESUME_ID,d0
-	* 3 dummy transfers
-	spi_txn	d0,d0
-	spi_txn	d0,d0
-	spi_txn	d0,d0
-	* get legacy ID
-	spi_txn	d0,d0
+rsloop:	spi_txn	d0,d0
+	dbf	d1,rsloop
 	spi_end	d2
 	rts
 
@@ -128,18 +126,18 @@ vfskip:	rts
 _flash_write_page:
 	move.w	10(sp),d1
 	beq.s	wrskip
+	subq.w	#1,d1
 	move.l	#SPI_CTRL,a0
 	bsr.s	flash_unlock
 	spi_beg	d2
 	spi_txn	#FLASH_CMD_PROGRAM,d0
 	flash_addr 4(sp),d0
 	move.l	12(sp),a1
-	bra.s	wrtest
 wrloop:	move.b	(a1)+,d0
 	spi_txn	d0,d0
 wrtest:	dbf	d1,wrloop
 	spi_end	d2
-	bra.s	rdloop
+	bra.s	ryloop
 wrskip:	rts
 
 * void flash_erase_sector(unsigned long addr)
@@ -151,7 +149,7 @@ _flash_erase_sector:
 	spi_txn	#FLASH_CMD_ERASE_4K,d0
 	flash_addr 4(sp),d0
 	spi_end	d2
-	bra.s	rdloop
+	bra.s	ryloop
 
 * On entry, a0 = SPI pointer
 * trashes d0/d2
@@ -168,13 +166,13 @@ flash_unlock:
 	.global	_flash_wait_ready
 _flash_wait_ready:
 	move.l	#SPI_CTRL,a0
-rdloop:	* ASM functions that already have a0 set up can enter here
+ryloop:	* ASM functions that already have a0 set up can enter here
 	spi_beg	d2
 	spi_txn	#FLASH_CMD_READ_STATUS,d0
 	* tx data ignored, doesn't matter
 	spi_txn	d0,d0
 	spi_end	d2
 	and.w	#1,d0
-	bne.s	rdloop
+	bne.s	ryloop
 	rts
 
