@@ -32,12 +32,10 @@ $(JSON): $(DOTF) | $(BUILDDIR)
 	printf $(JSON) > $(DESIGN_DEPS)
 	cat $(DESIGN_DEPS)_tmp >> $(DESIGN_DEPS)
 	rm $(DESIGN_DEPS)_tmp
-	yosys -q -p 'read_verilog_file_list -f $(DOTF); \
-	synth_ice40 -top $(OUTNAME) -json $(JSON)'
+	yosys -q -p 'read_verilog_file_list -f $(DOTF); synth_ice40 -top $(OUTNAME) -json $(JSON)'
 
 $(ASC) $(PNR): $(JSON) | $(BUILDDIR)
-	nextpnr-ice40 --hx4k --package tq144 --json $(JSON) --pcf $(PCF) \
-	--asc $(ASC) &> $(PNR)
+	nextpnr-ice40 --hx4k --package tq144 --json $(JSON) --pcf $(PCF) --asc $(ASC) &> $(PNR)
 
 $(BIN): $(ASC) | $(BUILDDIR)
 	icepack $(ASC) $@
