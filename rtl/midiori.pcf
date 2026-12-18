@@ -1,7 +1,7 @@
-set_io clk16 96
-set_io clk24 95
-set_io clk10 137
-set_io clk20 136
+set_io clk16 94
+set_io clk24 93
+set_io clk10 129
+set_io clk20 128
 set_io ab[1] 60
 set_io ab[2] 56
 set_io ab[3] 55
@@ -53,7 +53,7 @@ set_io irq2_n 115
 set_io irq4_n 112
 set_io iack2_n 124
 set_io iack4_n 122
-set_io exreset_n 129
+set_io exreset_n 137
 set_io data_dir 28
 set_io addr_dir 26
 set_io xltr_oe_n 25
@@ -61,13 +61,13 @@ set_io br_n 113
 set_io bg_n 121
 set_io bgack_n 120
 set_io bgack_drv_n 107
-set_io exown_n 128
+set_io exown_n 136
 set_io exown_drv_n 114
 set_io exreq_drv_n 117
 set_io fc[0] 90
 set_io fc[1] 91
-set_io fc[2] 93
-set_io expcl_n 94
+set_io fc[2] 95
+set_io expcl_n 96
 set_io exack_n 130
 set_io smute 78
 set_io lrck 79
@@ -76,8 +76,6 @@ set_io bick 81
 
 set_io ram_oe_n 75
 set_io ram_ce_n 76
-set_io ram_a[21] 61
-set_io ram_a[22] 62
 
 set_io si 67
 set_io so 68

@@ -44,7 +44,6 @@ module tb;
   wire si;
   wire so = '1;
 
-  logic [22:21] ram_a;
   logic ram_oe_n;
   logic ram_ce_n;
 

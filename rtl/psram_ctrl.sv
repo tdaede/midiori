@@ -8,7 +8,6 @@ module psram_ctrl(input wire          clk10,
                   input wire          lds_n,
                   input wire          uds_n,
                   input wire          rw,
-                  output wire [22:21] ram_a,
                   output wire         ram_oe_n,
                   output wire         ram_ce_n,
                   output wire         ram_dtack,
@@ -19,11 +18,6 @@ module psram_ctrl(input wire          clk10,
   wire h8mb = ab[23];
   wire l10mb = ab[23:21] < 3'b101;
   wire l12mb = ab[23:21] < 3'b110;
-
-  // If we want to get cute, we could make the region always start at 0, but why
-  // bother?
-  // TODO: axe these pins?
-  assign ram_a[22:21] = ab[22:21];
 
   logic ramhit;
   always_comb begin
