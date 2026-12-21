@@ -85,6 +85,9 @@ set_io ss 71
 set_io dip[1] 73
 set_io dip[2] 74
 
+set_io midi_in 104
+set_io midi_out 105
+
 set_frequency clk10 10
 set_frequency clk16 16
 set_frequency clk20 20
