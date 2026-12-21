@@ -51,7 +51,10 @@ module top(input wire         clk24,
            output wire         si,
            input wire          so,
            // this is really just an input but lint is spooked by the IOB driver
-           inout wire [2:1]    dip);
+           inout wire [2:1]    dip,
+           // MIDI
+           input wire          midi_in,
+           output wire         midi_out);
 
   localparam logic [23:0] BASE_ADDRESS = 24'hECC000;
 
@@ -60,8 +63,9 @@ module top(input wire         clk24,
   logic [$bits(ab):1] addr_out, addr_in;
   logic [$bits(db)-1:0] data_out, data_in;
 
-  wire rst10_n, rst24_n;
+  wire rst10_n, rst16_n, rst24_n;
   sync #(.N(4)) rst10_sync(.clk(clk10), .d(exreset_n), .q(rst10_n));
+  sync #(.N(4)) rst16_sync(.clk(clk16), .d(exreset_n), .q(rst16_n));
   sync #(.N(4)) rst24_sync(.clk(clk24), .d(exreset_n), .q(rst24_n));
 
   logic biu_addr_ack;
@@ -220,9 +224,6 @@ module top(input wire         clk24,
                 .lrck(lrck_out),
                 .sample());
 
-  assign irq2_n = 1'b1;
-  assign irq4_n = 1'b1;
-
   logic card_is_master;
   // ensure we can't accidentally select ourselves via a wayward DMA
   // TODO: need to handle elsewhere as we don't observe BGACK and won't get a
@@ -255,7 +256,7 @@ module top(input wire         clk24,
   wire [2:1] dip_in;
 
   wire fpga_addr_oe = !addr_dir;
-  wire fpga_data_oe = !data_dir & cardsel;
+  wire fpga_data_oe = !data_dir & (cardsel | midisel);
 
   /* verilator lint_off PINMISSING */
   generate
@@ -327,6 +328,27 @@ module top(input wire         clk24,
 
   // we never write
   assign rw_out = 1'b1;
+
+  wire midisel; // async match
+  wire midi_dtack;
+  wire [15:0] midi_rdata;
+  assign midi_rdata[15:8] = '1; // TODO: original should pull up, right?
+  midi midi(.clk16,
+            .rst16_n,
+            .ab(addr_in),
+            .as_n(as_in_n),
+            .lds_n(lds_in_n),
+            .rw(rw_in),
+            .sel(midisel),
+            .dtack(midi_dtack),
+            .rdata(midi_rdata[7:0]),
+            .wdata(data_in[7:0]),
+            .midi_out,
+            .irq_n(irq2_n),
+            .iack_n(iack2_n));
+
+  assign irq4_n = 1'b1;
+
 
   // TODO: move
   wire ram_dtack;
@@ -413,17 +435,19 @@ module top(input wire         clk24,
   // works. This also means we must wait for this to clear out after each slave
   // access.
   wire card_slave_en;
+  wire anysel = ~as_in_n & (cardsel | midisel);
   sync cs_sync_gen (.clk(clk10), .d(!as_in_n & cardsel), .q(card_slave_en));
 
   logic [15:0] data_out_reg;
-  assign data_out = data_out_reg;
+  assign data_out = (midisel) ? midi_rdata : data_out_reg;
 
   // needs to be combinational so we respond fast enough
   // TODO: may need qualification with card address select to work at 24MHz
   // Does not seem to matter. How about 030?
   // TODO: awful hack to deal with backend command status
+  // TODO: better term grouping
   wire reg_dtack = bus_fsm_state == SLAVE_WAIT0;
-  assign dtack_drv_n = !(!as_in_n && (reg_dtack || ram_dtack));
+  assign dtack_drv_n = ~(~as_in_n & (reg_dtack | ram_dtack | midi_dtack));
 
   // we only access full words
   assign lds_out_n = as_out_n;
@@ -439,7 +463,8 @@ module top(input wire         clk24,
   // not doing a self-read. Card DMA from card RAM must not turn on the
   // translator as it would drive fight with the card RAM.
   logic maybe_xltr_oe_n;
-  assign xltr_oe_n = ramsel ? card_is_master : maybe_xltr_oe_n;
+  assign xltr_oe_n = ramsel ? card_is_master :
+                     midisel ? 1'b0 : maybe_xltr_oe_n;
 
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
@@ -495,7 +520,6 @@ module top(input wire         clk24,
           end
         end
         SLAVE_READ: begin
-          // no need to wait for strobes
           if(!reg_sel[7]) begin
             // First 256B of register space is banked
             if(pcm8_mode) begin
