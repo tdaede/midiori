@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "flash.h"
+#include "util.h"
 
 #define BASE_ADDR 0x40000
 
@@ -15,6 +16,7 @@
 #define EVEN_MULT (BITSTREAM_SIZE%FLASH_PAGE_SIZE == 0)
 #define BUF_SIZE (NPAGES*FLASH_PAGE_SIZE + EVEN_MULT)
 
+/* must run in supervisor mode */
 static int validate_bitstream(unsigned char *buf, unsigned len) {
     unsigned short expected;
     /* This is impossibly short for a bistream but guarantees the next accesses
@@ -27,7 +29,7 @@ static int validate_bitstream(unsigned char *buf, unsigned len) {
 
     /* Check magic number and CRC string terminator */
     if(buf[0] != 0xFF || buf[1] != 0x00 || buf[6] != 0x00) {
-        printf("Bad magic\n");
+        printf("Bad magic in header\n");
         return -1;
     }
 
@@ -35,7 +37,7 @@ static int validate_bitstream(unsigned char *buf, unsigned len) {
     /* We already know the number is short enough to truncate the result */
     expected = (unsigned short)strtoul(&buf[2], NULL, 16);
     if(errno != 0) {
-        printf("Invalid expected CRC\n");
+        printf("Invalid CRC field in header\n");
         return -1;
     }
 
@@ -47,59 +49,8 @@ static int validate_bitstream(unsigned char *buf, unsigned len) {
     return 0;
 }
 
-static int upload_bitstream(unsigned char *buf, unsigned len) {
-    unsigned i, addr, remaining;
-    unsigned short page_len;
-    int ssp, err;
-
-    ssp = SUPER(0);
-
-    err = 0;
-
-    spi_init();
-
-    /* Wake flash.
-     * Don't bother powering it down in either case since we're either about
-     * to reboot and wake it again, or have a failure we might want to debug. */
-    flash_resume_id();
-
-    /* paranoia */
-    flash_wait_ready();
-
-    for(i = 0; i < len; i += FLASH_PAGE_SIZE) {
-        addr = BASE_ADDR + i;
-        remaining = len - i;
-        page_len = (remaining > FLASH_PAGE_SIZE) ?
-            (unsigned short)FLASH_PAGE_SIZE :
-            (unsigned short)remaining;
-        if(i%FLASH_SECTOR_SIZE == 0) {
-            printf("Erasing/programming sector at 0x%x\n", addr);
-            flash_erase_sector(addr);
-        }
-        flash_write_page(addr, page_len, &buf[i]);
-        /* Verify each page as it is written to bail if we error early */
-        err = flash_verify(addr, page_len, &buf[i]);
-        if(err) {
-            printf("Verification failure for page at 0x%x!\n", addr);
-            break;
-        }
-    }
-
-    if(err == 0) {
-        /* Verify each page one more time since an addressing error could
-         * rewrite the same page multiple times */
-        for(i = 0; i < len; i += FLASH_PAGE_SIZE) {
-            addr = BASE_ADDR + i;
-            err = flash_verify(addr, page_len, &buf[i]);
-            if(err) {
-                printf("Final verification failure for page at 0x%x!\n", addr);
-                break;
-            }
-        }
-    }
-
-    SUPER(ssp);
-    return err;
+static char *get_bitstream_version(unsigned char *buf) {
+    return (char *)&buf[7];
 }
 
 static void show_flash_info(void) {
@@ -132,47 +83,54 @@ static void show_flash_info(void) {
            mfr, dev1, dev2, legacy);
 }
 
-static int verify_and_upload_bitstream(unsigned char *buf, unsigned len) {
-    if(validate_bitstream(buf, len) != 0) {
-        printf("Bitstream validation failed\n");
-        return -1;
+/* Mostly exists as a wrapper to manager supervisor state */
+static int upload_and_verify_bitstream(unsigned addr, unsigned len,
+                                       unsigned char *buf) {
+    int ssp, err;
+
+    err = 0;
+    ssp = SUPER(0);
+
+    if(upload_bitstream(addr, len, buf) == 0 &&
+       verify_bitstream(addr, len, buf) == 0) {
+        printf("Gateware update successful, power cycle to apply!\n");
+    } else {
+        printf("Gateware update failed. "
+               "Set 'Gateware' DIP to 'Backup' and retry.\n");
+        err = -1;
     }
 
-    printf("FPGA bitstream will be updated.\n"
-           "Press 'y' to continue or any other key to abort.\n");
-    if(getch() == 'y') {
-        if(upload_bitstream(buf, len) == 0) {
-            printf("Gateware update successful, power cycle to apply!\n");
-        } else {
-            printf("Gateware update failed. "
-                   "Set recovery DIP = ON and retry.\n");
-            return -1;
-        }
-    }
-    return 0;
+    SUPER(ssp);
+    return err;
 }
 
 static void usage(void) {
     printf("Usage:\n"
-           "To update: UPDATER.X BITSTREAM.UPD\n"
+           "To update: UPDATER.X BITSTREAM.BIN\n"
+           "To update without prompt: UPDATER.X -y BITSTREAM.BIN\n"
            "To get flash info: UPDATER.X -i\n"
            "To print this text: UPDATER.X -h\n"
            "'/' may be used instead of '-' (e.g. '/h')\n");
 }
-
 
 int main(int argc, char *argv[]) {
     static unsigned char buf[BUF_SIZE];
     FILE *f;
     int nbytes;
     int err, eof;
+    int fileidx;
+    short allow;
 
-    if(argc != 2) {
+    if(argc < 2) {
         usage();
         return 1;
     }
 
-    if((argv[1][0] == '-' || argv[1][0] == '/') &&strlen(argv[1]) == 2) {
+    fileidx = 1;
+    allow = 0;
+
+    if((argv[1][0] == '-' || argv[1][0] == '/') && strlen(argv[1]) == 2) {
+        fileidx++;
         switch(argv[1][1]) {
             case 'h':
                 usage();
@@ -180,14 +138,23 @@ int main(int argc, char *argv[]) {
             case 'i':
                 show_flash_info();
                 return 0;
+            case 'y':
+                allow = 1;
+                break;
             default:
                 usage();
                 return 1;
         }
     }
 
+    /* ensure we don't have trailing args */
+    if(fileidx != argc - 1) {
+        usage();
+        return 1;
+    }
 
-    f = fopen(argv[1], "rb");
+
+    f = fopen(argv[fileidx], "rb");
     if(f == NULL) {
         printf("Could not open input file\n");
         return 1;
@@ -207,5 +174,20 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    return verify_and_upload_bitstream(buf, (unsigned)nbytes);
+    /* safe to cast nbytes to unsigned as we know it is nonnegative */
+    if(validate_bitstream(buf, (unsigned)nbytes) != 0) {
+        printf("Bitstream validation failed\n");
+        return -1;
+    }
+
+    printf("FPGA bitstream will be updated to %s.\n",
+           get_bitstream_version(buf));
+    if(!allow) {
+        printf("Press 'y' to continue or any other key to abort.\n");
+        if(getch() != 'y') {
+            return 0;
+        }
+    }
+
+    return upload_and_verify_bitstream(BASE_ADDR, (unsigned)nbytes, buf);
 }
