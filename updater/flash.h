@@ -9,12 +9,16 @@
 
 unsigned char flash_resume_id(void);
 
+void flash_deep_power_down(void);
+
 unsigned flash_info(void);
 
 void flash_erase_sector(unsigned addr);
 
-void flash_write_page(unsigned addr, unsigned short len, char *buf);
+void flash_write_page(unsigned addr, unsigned short len, unsigned char *buf);
 
-int flash_verify(unsigned addr, unsigned short len, char *buf);
+int flash_verify(unsigned addr, unsigned short len, unsigned char *buf);
+
+unsigned short crc16(unsigned short init, unsigned char *b, unsigned len);
 
 #endif

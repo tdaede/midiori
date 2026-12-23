@@ -4,16 +4,51 @@
 
 #include "flash.h"
 
-#define BITSTREAM_SIZE 135100U
+#define BASE_ADDR 0x40000
 
+/* Bitstreams are 0x20FBC bytes without any comment field. Round up to next
+ * nice-ish hex number */
+#define BITSTREAM_SIZE 0x21000
 /* We need to round the size up to the next multiple of the flash page size */
 #define NPAGES ((BITSTREAM_SIZE + FLASH_PAGE_SIZE - 1U)/FLASH_PAGE_SIZE)
 /* For feof() size trick, needs a +1 if BITSTREAM_SIZE%FLASH_PAGE_SIZE == 0 */
 #define EVEN_MULT (BITSTREAM_SIZE%FLASH_PAGE_SIZE == 0)
 #define BUF_SIZE (NPAGES*FLASH_PAGE_SIZE + EVEN_MULT)
 
-static int upload_bitstream(char *buf, unsigned len) {
-    unsigned addr, remaining;
+static int validate_bitstream(unsigned char *buf, unsigned len) {
+    unsigned short expected;
+    /* This is impossibly short for a bistream but guarantees the next accesses
+     * are safe. We rely on the magic and CRC to guard against any other issues.
+     */
+    if(len < 7) {
+        printf("Too short\n");
+        return -1;
+    }
+
+    /* Check magic number and CRC string terminator */
+    if(buf[0] != 0xFF || buf[1] != 0x00 || buf[6] != 0x00) {
+        printf("Bad magic\n");
+        return -1;
+    }
+
+    errno = 0;
+    /* We already know the number is short enough to truncate the result */
+    expected = (unsigned short)strtoul(&buf[2], NULL, 16);
+    if(errno != 0) {
+        printf("Invalid expected CRC\n");
+        return -1;
+    }
+
+    if(expected != crc16(0xFFFF, &buf[7], len - 7)) {
+        printf("Bad CRC\n");
+        return -1;
+    }
+
+    return 0;
+}
+
+static int upload_bitstream(unsigned char *buf, unsigned len) {
+    unsigned i, addr, remaining;
     unsigned short page_len;
     int ssp, err;
 
@@ -23,23 +58,43 @@ static int upload_bitstream(char *buf, unsigned len) {
 
     spi_init();
 
+    /* Wake flash.
+     * Don't bother powering it down in either case since we're either about
+     * to reboot and wake it again, or have a failure we might want to debug. */
+    flash_resume_id();
+
     /* paranoia */
     flash_wait_ready();
 
-    for(addr = 0; addr < len; addr += FLASH_PAGE_SIZE) {
-        remaining = len - addr;
+    for(i = 0; i < len; i += FLASH_PAGE_SIZE) {
+        addr = BASE_ADDR + i;
+        remaining = len - i;
         page_len = (remaining > FLASH_PAGE_SIZE) ?
             (unsigned short)FLASH_PAGE_SIZE :
             (unsigned short)remaining;
-        if(addr%FLASH_SECTOR_SIZE == 0) {
+        if(i%FLASH_SECTOR_SIZE == 0) {
             printf("Erasing/programming sector at 0x%x\n", addr);
             flash_erase_sector(addr);
         }
-        flash_write_page(addr, page_len, &buf[addr]);
-        err = flash_verify(addr, page_len, &buf[addr]);
+        flash_write_page(addr, page_len, &buf[i]);
+        /* Verify each page as it is written to bail if we error early */
+        err = flash_verify(addr, page_len, &buf[i]);
         if(err) {
             printf("Verification failure for page at 0x%x!\n", addr);
             break;
+        }
+    }
+
+    if(err == 0) {
+        /* Verify each page one more time since an addressing error could
+         * rewrite the same page multiple times */
+        for(i = 0; i < len; i += FLASH_PAGE_SIZE) {
+            addr = BASE_ADDR + i;
+            err = flash_verify(addr, page_len, &buf[i]);
+            if(err) {
+                printf("Final verification failure for page at 0x%x!\n", addr);
+                break;
+            }
         }
     }
 
@@ -47,7 +102,6 @@ static int upload_bitstream(char *buf, unsigned len) {
     return err;
 }
 
-/* TODO: also unlocks flash, factor out */
 static void show_flash_info(void) {
     unsigned ids_packed;
     int ssp, err;
@@ -65,6 +119,9 @@ static void show_flash_info(void) {
     legacy = flash_resume_id();
     ids_packed = flash_info();
 
+    /* Leave flash how we found it */
+    flash_deep_power_down();
+
     SUPER(ssp);
 
     mfr = ids_packed >> 16;
@@ -75,17 +132,60 @@ static void show_flash_info(void) {
            mfr, dev1, dev2, legacy);
 }
 
-int main(int argc, char *argv[]) {
-    static char buf[BUF_SIZE];
-    FILE *f;
-    int err, nbytes;
+static int verify_and_upload_bitstream(unsigned char *buf, unsigned len) {
+    if(validate_bitstream(buf, len) != 0) {
+        printf("Bitstream validation failed\n");
+        return -1;
+    }
 
-    show_flash_info();
+    printf("FPGA bitstream will be updated.\n"
+           "Press 'y' to continue or any other key to abort.\n");
+    if(getch() == 'y') {
+        if(upload_bitstream(buf, len) == 0) {
+            printf("Gateware update successful, power cycle to apply!\n");
+        } else {
+            printf("Gateware update failed. "
+                   "Set recovery DIP = ON and retry.\n");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static void usage(void) {
+    printf("Usage:\n"
+           "To update: UPDATER.X BITSTREAM.UPD\n"
+           "To get flash info: UPDATER.X -i\n"
+           "To print this text: UPDATER.X -h\n"
+           "'/' may be used instead of '-' (e.g. '/h')\n");
+}
+
+
+int main(int argc, char *argv[]) {
+    static unsigned char buf[BUF_SIZE];
+    FILE *f;
+    int nbytes;
+    int err, eof;
 
     if(argc != 2) {
-        printf("Usage: UPDATER.X BITSTREAM.UPD\n");
+        usage();
         return 1;
     }
+
+    if((argv[1][0] == '-' || argv[1][0] == '/') &&strlen(argv[1]) == 2) {
+        switch(argv[1][1]) {
+            case 'h':
+                usage();
+                return 0;
+            case 'i':
+                show_flash_info();
+                return 0;
+            default:
+                usage();
+                return 1;
+        }
+    }
+
 
     f = fopen(argv[1], "rb");
     if(f == NULL) {
@@ -93,30 +193,19 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    err = 0;
-    /* buf guaranteed to be larger than BITSTREAM_SIZE by at least 1 byte */
-    nbytes = fread(buf, 1, sizeof(buf), f);
-    if(nbytes == BITSTREAM_SIZE && feof(f)) {
-        printf("FPGA bitstream will be updated.\n"
-               "Press 'y' to continue or any other key to abort.\n");
-        if(getch() == 'y') {
-            if(upload_bitstream(buf, (unsigned)nbytes) == 0) {
-                printf("Gateware update successful, power cycle to apply!\n");
-            } else {
-                printf("Gateware update failed. "
-                       "Set recovery DIP = ON and retry.\n");
-            }
-        }
-    } else {
-        if(ferror(f)) {
-            printf("Error reading input file\n");
-        } else {
-            /* Don't bother printing the size we got as it as it won't be
-               different for any inputs that are too long. */
-            printf("Incorrect input file size: expected %u\n", BITSTREAM_SIZE);
-        }
-        err = 1;
-    }
+    nbytes = fread(buf, sizeof(buf[0]), sizeof(buf), f);
+    err = ferror(f);
+    eof = feof(f);
     fclose(f);
-    return err;
+
+    if(err) {
+        printf("Error reading input file\n");
+        return 1;
+    }
+    if(!eof) {
+        printf("Input file too large\n");
+        return 1;
+    }
+
+    return verify_and_upload_bitstream(buf, (unsigned)nbytes);
 }

@@ -1,6 +1,7 @@
 OUTNAME = top
 BUILDDIR = build
 OUTPATH = $(BUILDDIR)/$(OUTNAME)
+CHECKSUM = ./checksum.py
 
 DESIGN_DEPS = $(BUILDDIR)/deps
 
@@ -11,8 +12,10 @@ PCF = midiori.pcf
 JSON = $(OUTPATH).json
 ASC = $(OUTPATH).asc
 BIN = $(OUTPATH).bin
-PNR = midiori_pnr.txt
+PNR = $(OUTPATH)_pnr.txt
 SIM = $(OUTPATH).sim
+
+VERSION := v1234
 
 
 .PHONY: bitstream
@@ -36,9 +39,12 @@ $(JSON): $(DOTF) | $(BUILDDIR)
 
 $(ASC) $(PNR): $(JSON) | $(BUILDDIR)
 	nextpnr-ice40 --hx4k --package tq144 --json $(JSON) --pcf $(PCF) --asc $(ASC) &> $(PNR)
+	awk 'NR==2{print "0000"; print "$(VERSION)";}1' $(ASC) > $(ASC)_TMP
+	mv $(ASC)_TMP $(ASC)
 
 $(BIN): $(ASC) | $(BUILDDIR)
 	icepack $(ASC) $@
+	$(CHECKSUM) $@
 
 $(BUILDDIR):
 	mkdir -p $@

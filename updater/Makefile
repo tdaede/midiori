@@ -12,7 +12,9 @@ LFLAGS = /Y
 OBJS = updater.o flash.o
 CINC = flash.h
 
-updater.X: $(OBJS)
+BIN = updater.X
+
+$(BIN): $(OBJS)
 	$(LC) $(LFLAGS) /Fx$@ $(OBJS) $(LIB)
 
 %.o: %.c $(CINC)
