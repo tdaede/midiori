@@ -14,8 +14,11 @@ ASC = $(OUTPATH).asc
 BIN = $(OUTPATH).bin
 PNR = $(OUTPATH)_pnr.txt
 SIM = $(OUTPATH).sim
+RECOVERY = $(BUILDDIR)/recovery.bin
+MULTI = $(BUILDDIR)/multi.bin
 
-VERSION := v1234
+# make version without dep so it's always up to date with RTL
+VERSION := $(shell date)
 
 
 .PHONY: bitstream
@@ -43,10 +46,21 @@ $(ASC) $(PNR): $(JSON) | $(BUILDDIR)
 	mv $(ASC)_TMP $(ASC)
 
 $(BIN): $(ASC) | $(BUILDDIR)
-	icepack $(ASC) $@
+	icepack -m1 $(ASC) $@
 	$(CHECKSUM) $@
 
 $(BUILDDIR):
 	mkdir -p $@
+
+# multi target is for development! Normal users should not care about it!
+.PHONY: multi
+multi: $(MULTI)
+
+# icemulti needs differently named images so we make a copy
+$(RECOVERY): $(BIN) | $(BUILDDIR)
+	cp $(BIN) $@
+
+$(MULTI): $(BIN) $(RECOVERY) | $(BUILDDIR)
+	icemulti -c -a18 $(RECOVERY) $(BIN) -o $@
 
 -include $(DESIGN_DEPS)

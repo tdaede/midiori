@@ -9,13 +9,15 @@ ASFLAGS =
 LC = cc
 LFLAGS = /Y
 
-OBJS = updater.o flash.o
-CINC = flash.h
+COMMON_OBJS = util.o flash.o
+CINC = flash.h util.h
 
-BIN = updater.X
+updater.X: updater.o $(COMMON_OBJS)
+	$(LC) $(LFLAGS) /Fx$@ updater.o $(COMMON_OBJS)
 
-$(BIN): $(OBJS)
-	$(LC) $(LFLAGS) /Fx$@ $(OBJS) $(LIB)
+# Do not use this one if you are just trying to update!
+danger.X: danger.o $(COMMON_OBJS)
+	$(LC) $(LFLAGS) /Fx$@ danger.o $(COMMON_OBJS)
 
 %.o: %.c $(CINC)
 	$(CC) $(CFLAGS) $<
