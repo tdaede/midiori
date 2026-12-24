@@ -228,7 +228,10 @@ module top(input wire         clk24,
   // ensure we can't accidentally select ourselves via a wayward DMA
   // TODO: need to handle elsewhere as we don't observe BGACK and won't get a
   // timeout failure
-  wire cardsel = !card_is_master && addr_in[23:9] == BASE_ADDRESS[23:9];
+  // PCM8PPM1 wants address holes at $ECC000 and $ECC100.
+  wire address_hole = mercury_mode && !addr_in[7];
+  wire address_hit = addr_in[23:9] == BASE_ADDRESS[23:9];
+  wire cardsel = !card_is_master && address_hit && !address_hole;
 
   // less ambiguous name
   wire data_dir_in = card_is_master | iddir;
