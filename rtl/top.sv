@@ -435,7 +435,6 @@ module top(input wire         clk24,
   // works. This also means we must wait for this to clear out after each slave
   // access.
   wire card_slave_en;
-  wire anysel = ~as_in_n & (cardsel | midisel);
   sync cs_sync_gen (.clk(clk10), .d(!as_in_n & cardsel), .q(card_slave_en));
 
   logic [15:0] data_out_reg;
