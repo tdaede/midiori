@@ -18,8 +18,7 @@ RECOVERY = $(BUILDDIR)/recovery.bin
 MULTI = $(BUILDDIR)/multi.bin
 
 # make version without dep so it's always up to date with RTL
-VERSION := $(shell date)
-
+VERSION := $(shell date +"%Y%m%d")
 
 .PHONY: bitstream
 bitstream: $(BIN)
@@ -34,10 +33,12 @@ lint:
 
 $(JSON): $(DOTF) | $(BUILDDIR)
 # need to make deps separately because synth path inserts tempfiles
+# TODO: Midi version reg should not be different from bitstream comment field
 	yosys -q -E $(DESIGN_DEPS)_tmp -p 'read_verilog_file_list -f $(DOTF);'
 	printf $(JSON) > $(DESIGN_DEPS)
 	cat $(DESIGN_DEPS)_tmp >> $(DESIGN_DEPS)
 	rm $(DESIGN_DEPS)_tmp
+	./make_version.py > version_string.svh
 	yosys -q -p 'read_verilog_file_list -f $(DOTF); synth_ice40 -top $(OUTNAME) -json $(JSON)'
 
 $(ASC) $(PNR): $(JSON) | $(BUILDDIR)
