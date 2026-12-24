@@ -115,7 +115,6 @@ module mercury(input wire clk10,
 
   logic req;
   logic pcs;
-  assign expcl_n = ~pcs;
 
   assign pcml_we = pcm_we & (mono | pcs);
   assign pcmr_we = pcm_we & (mono | ~pcs);
@@ -215,7 +214,7 @@ module mercury(input wire clk10,
             .d(nxt_divcnt),
             .q(divcnt));
 
-  wire exreq_mask = pcs_mode == '0;
+  wire dma_mask = pcs_mode == '0;
   wire exack_neg = pcs_mode[0];
 
   wire exack24;
@@ -238,7 +237,8 @@ module mercury(input wire clk10,
     end
   end
 
-  assign exreq_n = ~req | exreq_mask;
+  assign exreq_n = ~req | dma_mask;
+  assign expcl_n = ~pcs | dma_mask;
 
 endmodule
 
