@@ -46,7 +46,19 @@ Sample rates of 16kHz, 24kHz, and 48kHz are recommended. Other rates are current
 
 ## Native mode usage
 
-Native mode documentation is a work in progress.
+Native mode replaces Mercury compatibility with a new mode that features:
+- 8 PCM channels
+  - Variable pitch (nearest resampling)
+  - Volume
+  - Panning
+  - Looping
+- Bus mastering DMA
+  - The Midiori directly reads samples from system RAM. No sample upload is needed.
+
+This can be used to implement things such as:
+- MOD players
+- PCM8 drivers
+- Trackers / music software
 
 ## RAM expansion usage
 
