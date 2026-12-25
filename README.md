@@ -1,4 +1,4 @@
-![](docs/midiori_packing_label.svg?sanitize=true)
+![](docs/midiori_logo.svg?sanitize=true)
 
 # midiori v3
 
