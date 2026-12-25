@@ -1,0 +1,67 @@
+OUTNAME = top
+BUILDDIR = build
+OUTPATH = $(BUILDDIR)/$(OUTNAME)
+CHECKSUM = ./checksum.py
+
+DESIGN_DEPS = $(BUILDDIR)/deps
+
+YOSYS_DAT := $(shell yosys-config --datdir)
+
+DOTF = midiori.f
+PCF = midiori.pcf
+JSON = $(OUTPATH).json
+ASC = $(OUTPATH).asc
+BIN = $(OUTPATH).bin
+PNR = $(OUTPATH)_pnr.txt
+SIM = $(OUTPATH).sim
+RECOVERY = $(BUILDDIR)/recovery.bin
+MULTI = $(BUILDDIR)/multi.bin
+
+# make version without dep so it's always up to date with RTL
+VERSION := $(shell date +"%Y%m%d")
+
+.PHONY: bitstream
+bitstream: $(BIN)
+
+.PHONY: clean
+clean:
+	rm -rf build
+
+.PHONY: lint
+lint:
+	verilator --lint-only top.sv -I $(YOSYS_DAT)/ice40/cells_sim.v --top-module top --bbox-unsup lint.vlt --quiet-stats
+
+$(JSON): $(DOTF) | $(BUILDDIR)
+# need to make deps separately because synth path inserts tempfiles
+# TODO: Midi version reg should not be different from bitstream comment field
+	yosys -q -E $(DESIGN_DEPS)_tmp -p 'read_verilog_file_list -f $(DOTF);'
+	printf $(JSON) > $(DESIGN_DEPS)
+	cat $(DESIGN_DEPS)_tmp >> $(DESIGN_DEPS)
+	rm $(DESIGN_DEPS)_tmp
+	./make_version.py > version_string.svh
+	yosys -q -p 'read_verilog_file_list -f $(DOTF); synth_ice40 -top $(OUTNAME) -json $(JSON)'
+
+$(ASC) $(PNR): $(JSON) | $(BUILDDIR)
+	nextpnr-ice40 --hx4k --package tq144 --json $(JSON) --pcf $(PCF) --asc $(ASC) &> $(PNR)
+	awk 'NR==2{print "0000"; print "$(VERSION)";}1' $(ASC) > $(ASC)_TMP
+	mv $(ASC)_TMP $(ASC)
+
+$(BIN): $(ASC) | $(BUILDDIR)
+	icepack -m1 $(ASC) $@
+	$(CHECKSUM) $@
+
+$(BUILDDIR):
+	mkdir -p $@
+
+# multi target is for development! Normal users should not care about it!
+.PHONY: multi
+multi: $(MULTI)
+
+# icemulti needs differently named images so we make a copy
+$(RECOVERY): $(BIN) | $(BUILDDIR)
+	cp $(BIN) $@
+
+$(MULTI): $(BIN) $(RECOVERY) | $(BUILDDIR)
+	icemulti -c -a18 $(RECOVERY) $(BIN) -o $@
+
+-include $(DESIGN_DEPS)
