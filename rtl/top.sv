@@ -32,10 +32,10 @@ module top(input wire         clk24,
            output logic       data_dir,
            output logic       xltr_oe_n,
            // DMAC
-           input logic        exown_n,
-           output logic       exown_drv_n,
-           output logic       expcl_n,
-           output logic       exreq_drv_n,
+           input wire         exown_n,
+           output wire        exown_drv_n,
+           output wire        expcl_n,
+           output wire        exreq_drv_n,
            input wire         exack_n,
            // DAC
            output wire        bick,
@@ -390,6 +390,12 @@ module top(input wire         clk24,
   // Mercury Unit emulation
   wire [15:0] mercury_rdata;
   wire [15:0] mercury_l, mercury_r;
+  wire exreq_raw_n;
+  wire expcl_raw_n;
+  // Technically mixing domains on these pins but these pins only feed the DMAC
+  // anyway and should be okay.
+  assign exreq_drv_n = exreq_raw_n | pcm8_mode;
+  assign expcl_n = expcl_raw_n | pcm8_mode;
   mercury mercury(.clk10,
                   .rst10_n,
                   .clk24,
@@ -400,9 +406,9 @@ module top(input wire         clk24,
                   .addr(reg_sel[6:0]),
                   .wdata(biu_data),
                   .rdata(mercury_rdata),
-                  .exreq_n(exreq_drv_n),
+                  .exreq_n(exreq_raw_n),
                   .exack_n,
-                  .expcl_n,
+                  .expcl_n(expcl_raw_n),
                   .audio_l(mercury_l),
                   .audio_r(mercury_r));
 
