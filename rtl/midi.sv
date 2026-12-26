@@ -18,7 +18,7 @@ module midi(input wire         clk16,
 
   // need to fake a version string for the dependency pass so we don't keep
   // regenerating it every time
-`ifndef DEPS_SCAN
+`ifndef NO_VERSION
  `include "version_string.svh"
 `else
   wire [31:0][7:0] VERSION_STRING = {8'h68, 8'h68, 8'h68, 8'h68, 8'h68,
