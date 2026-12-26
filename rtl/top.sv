@@ -231,7 +231,13 @@ module top(input wire         clk24,
   // PCM8PPM1 wants address holes at $ECC000 and $ECC100.
   wire address_hole = mercury_mode && !addr_in[7];
   wire address_hit = addr_in[23:9] == BASE_ADDRESS[23:9];
+  // All 3 of these signals are async and rely on the fact that the 3 features
+  // exposed by the card are more or less independent and just share I/O
+  // buffers.
   wire cardsel = !card_is_master && address_hit && !address_hole;
+  wire midisel; // assigned later
+  wire ramsel;  // ditto
+
 
   // less ambiguous name
   wire data_dir_in = card_is_master | iddir;
@@ -332,7 +338,6 @@ module top(input wire         clk24,
   // we never write
   assign rw_out = 1'b1;
 
-  wire midisel; // async match
   wire midi_dtack;
   wire [15:0] midi_rdata;
   assign midi_rdata[15:8] = '1; // TODO: original should pull up, right?
@@ -355,7 +360,6 @@ module top(input wire         clk24,
 
   // TODO: move
   wire ram_dtack;
-  wire ramsel;
   // invert order and polarity to match PCB silkscreen
   wire [1:0] dip_swizzle= ~{dip_in[1], dip_in[2]};
   psram_ctrl psram_ctrl(.clk10,

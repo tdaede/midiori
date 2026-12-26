@@ -38,6 +38,8 @@ module tb;
   logic       lrck;
   logic       sdti;
   wire [2:1] dip;
+  wire midi_in = '0;
+  wire midi_out;
 
   wire sck;
   wire ss;
