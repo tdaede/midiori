@@ -5,4 +5,4 @@ NOTES = ["C-", "C#", "D-", "D#", "E-", "F-",
 
 for i in range(36):
     octave, note = divmod(i, 12)
-    print(f'\tdc.b "{NOTES[note]}{octave + 1} "')
+    print(f'\tdc.b \'{NOTES[note]}{octave + 1} \'')
