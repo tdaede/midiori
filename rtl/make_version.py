@@ -12,5 +12,5 @@ except subprocess.CalledProcessError:
 version_string = ("midiori "+describe+"\x00").encode('shift_jis')
 assert len(version_string) <= VERSION_LEN
 version_string += b"\x00"*(VERSION_LEN - len(version_string))
-print(f"wire [7:0] VERSION_STRING [0:31] = '{{", end='')
-print(', '.join([f"8'h{b:02x}" for b in version_string]) + '};')
+print(f"wire [31:0][7:0] VERSION_STRING = {{", end='')
+print(', '.join([f"8'h{b:02x}" for b in reversed(version_string)]) + '};')

@@ -16,8 +16,20 @@ module midi(input wire         clk16,
             output wire        irq_n,
             input wire         iack_n);
 
-`include "version_string.svh"
+  // need to fake a version string for the dependency pass so we don't keep
+  // regenerating it every time
+`ifndef DEPS_SCAN
+ `include "version_string.svh"
+`else
+  wire [31:0][7:0] VERSION_STRING = {8'h68, 8'h68, 8'h68, 8'h68, 8'h68,
+                                     8'h68, 8'h68, 8'h68, 8'h68, 8'h68,
+                                     8'h68, 8'h68, 8'h68, 8'h68, 8'h68,
+                                     8'h68, 8'h68, 8'h68, 8'h68, 8'h68,
+                                     8'h68, 8'h68, 8'h68, 8'h68, 8'h68,
+                                     8'h68, 8'h68, 8'h68, 8'h68, 8'h68,
+                                     8'h68, 8'h68};
 
+`endif
   // chip select
   localparam logic [23:0] BASE_ADDR = 24'hEAFA00;
   wire addr_match = ab[23:4] == BASE_ADDR[23:4];

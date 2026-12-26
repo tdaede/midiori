@@ -6,8 +6,10 @@ CHECKSUM = ./checksum.py
 DESIGN_DEPS = $(BUILDDIR)/deps
 
 YOSYS_DAT := $(shell yosys-config --datdir)
+CELLS_SIM = $(YOSYS_DAT)/ice40/cells_sim.v
 
 DOTF = midiori.f
+TB = tb.f
 PCF = midiori.pcf
 JSON = $(OUTPATH).json
 ASC = $(OUTPATH).asc
@@ -29,12 +31,15 @@ clean:
 
 .PHONY: lint
 lint:
-	verilator --lint-only top.sv -I $(YOSYS_DAT)/ice40/cells_sim.v --top-module top --bbox-unsup lint.vlt --quiet-stats
+	verilator --lint-only top.sv -I $(CELLS_SIM) --top-module top --bbox-unsup lint.vlt --quiet-stats
+
+.PHONY: sim
+sim: $(SIM)
 
 $(JSON): $(DOTF) | $(BUILDDIR)
 # need to make deps separately because synth path inserts tempfiles
 # TODO: Midi version reg should not be different from bitstream comment field
-	yosys -q -E $(DESIGN_DEPS)_tmp -p 'read_verilog_file_list -f $(DOTF);'
+	yosys -q -E $(DESIGN_DEPS)_tmp -DDEPS_SCAN -p 'read_verilog_file_list -f $(DOTF);'
 	printf $(JSON) > $(DESIGN_DEPS)
 	cat $(DESIGN_DEPS)_tmp >> $(DESIGN_DEPS)
 	rm $(DESIGN_DEPS)_tmp
@@ -49,6 +54,10 @@ $(ASC) $(PNR): $(JSON) | $(BUILDDIR)
 $(BIN): $(ASC) | $(BUILDDIR)
 	icepack -m1 $(ASC) $@
 	$(CHECKSUM) $@
+
+$(SIM): $(TB) | $(BUILDDIR)
+	export CELLS_SIM=$(CELLS_SIM) && \
+	iverilog -g2012 -gassertions -f $(TB) -o $@
 
 $(BUILDDIR):
 	mkdir -p $@
