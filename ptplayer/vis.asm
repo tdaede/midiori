@@ -27,12 +27,12 @@ vis_init:
 ; d2 = row
 vis_update:
 	cmp.w	(old_order),d0
-	bne.s	.1
+	bne.s	1f
 	cmp.w	(old_pattern),d1
-	bne.s	.1
+	bne.s	1f
 	cmp.w	(old_row),d2
-	beq.s	.2
-.1:	movem.l	d0-d7/a0-a6,-(sp)
+	beq.s	2f
+1:	movem.l	d0-d7/a0-a6,-(sp)
 	move.w	d0,(old_order)
 	move.w	d1,(old_pattern)
 	move.w	d2,(old_row)
@@ -52,19 +52,19 @@ vis_update:
 	moveq.l	#$21,d0
 	trap	#$F
 	movem.l	(sp)+,d0-d7/a0-a6
-.2:	rts
+2:	rts
 
 vis_format_chan:
 	; get note string
 	move.w	(a2)+,d0
 	and.w	#$0FFF,d0
-	bne.s	.1
+	bne.s	1f
 	move.l	empty(pc),(a3)+
-	bra.s	.2
-.1:	bsr.s	vis_get_note
+	bra.s	2f
+1:	bsr.s	vis_get_note
 	move.l	(a0),(a3)+
 	; get instrument string
-.2:	moveq.l	#0,d0
+2:	moveq.l	#0,d0
 	move.b	(a2),d0
 	lsr.b	#4,d0
 	move.b	-2(a2),d1
@@ -77,22 +77,22 @@ vis_format_chan:
 	move.b	#$20,(a3)+
 	move.w	(a2)+,d0
 	and.w	#$0FFF,d0
-	bne.s	.3
+	bne.s	3f
 	moveq.l	#$2D,d0
 	move.b	d0,(a3)+
 	move.b	d0,(a3)+
 	move.b	d0,(a3)+
-	bra.s	.5
-.3:	lea	chartab(pc),a0
+	bra.s	5f
+3:	lea	chartab(pc),a0
 	addq.l	#3,a3
 	moveq.l	#2,d7
-.4:	move.w	d0,d1
+4:	move.w	d0,d1
 	and.w	#$0F,d1
 	move.b	(a0,d1.w),-(a3)
 	lsr.w	#4,d0
-	dbra	d7,.4
+	dbra	d7,4b
 	addq.l	#3,a3
-.5:	move.w	#$2020,(a3)+
+5:	move.w	#$2020,(a3)+
 	rts
 
 vis_get_note:
@@ -100,9 +100,9 @@ vis_get_note:
 	lea	mt_PeriodTable(pc),a0
 	moveq	#36-1,d7
 	moveq	#-4,d1
-.1:	addq.w	#4,d1
+1:	addq.w	#4,d1
 	cmp.w	(a0)+,d0
-	dbhs	d7,.1
+	dbhs	d7,1b
 	; d1 now offset in note table
 	lea	notestr(pc),a0
 	lea	(a0,d1.w),a0
@@ -111,14 +111,14 @@ vis_get_note:
 vis_buf:
 	ds.b	128
 empty:
-	dc.b	"--- "
+	dc.b	'--- '
 inststr:
-	dc.b	"--", "01", "02", "03", "04", "05", "06", "07"
-	dc.b	"08", "09", "10", "11", "12", "13", "14", "15"
-	dc.b	"16", "17", "18", "19", "20", "21", "22", "23"
-	dc.b	"24", "25", "26", "27", "28", "29", "30", "31"
+	dc.b	'--', '01', '02', '03', '04', '05', '06', '07'
+	dc.b	'08', '09', '10', '11', '12', '13', '14', '15'
+	dc.b	'16', '17', '18', '19', '20', '21', '22', '23'
+	dc.b	'24', '25', '26', '27', '28', '29', '30', '31'
 
-	even
+	.even
 vis_done:
 	move.w	old_mode,d1
 	moveq.l	#$10,d0
@@ -136,6 +136,6 @@ old_pattern:
 old_row:
 	dc.w	-1
 
-	even
+	.even
 notestr:
-	include	notestr.asm
+	.include notestr.asm

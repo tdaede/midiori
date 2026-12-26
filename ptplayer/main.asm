@@ -1,14 +1,17 @@
-MINIMAL = 1
-NO_TIMERS = 1
+MINIMAL equ 1
+NO_TIMERS equ 1
 
-CARD_BASE = $ECC000
+CARD_BASE equ $ECC000
 
 ; for watching writes in emulator
-;CARD_BASE = $200000
+;CARD_BASE equ $200000
 
-OPM_STAT = $E90003
+OPM_STAT equ $E90003
+
+CRLF	reg	$0D,$0A
 
 
+	.global _start
 _start:
 	lea	stack_base,sp
 	; clear BSS
@@ -33,7 +36,7 @@ bssloop:
 	cmp.l	#0,a0
 	beq	exit
 	; enter supervisor mode
-	pea	$0
+	pea	$0.w
 	dc.w	$FF20
 	move.l	d0,(sp)
 	; bus error debug handler
@@ -96,17 +99,17 @@ bssloop:
 	moveq.l	#$b2,d0
 	jsr	set_opm_timerb
 	jsr	ena_opm_timerb
-.1:	btst.b	#4,$e88001 ; wait vbl
-	beq.s	.1
+1:	btst.b	#4,$e88001 ; wait vbl
+	beq.s	1b
 	jsr	display
-.2:	btst.b	#4,$e88001 ; wait vbl
-	bne.s	.2
+2:	btst.b	#4,$e88001 ; wait vbl
+	bne.s	2b
 	; IOCS	_BITSNS()
 	moveq.l	#0,d1
 	moveq.l	#$4,d0
 	trap	#$F
 	btst	#1,d0
-	beq.s	.1
+	beq.s	1b
 ctrlc_handler:
 	; disable OPM timer
 	jsr	dis_opm_timerb
@@ -148,8 +151,8 @@ exit:
 	dc.w	$FF00
 
 opm_wait:
-.1:	tst.b	(a0)
-	bmi.s	.1
+1:	tst.b	(a0)
+	bmi.s	1b
 	rts
 
 set_opm_timerb:
@@ -167,7 +170,7 @@ ena_opm_timerb:
 	; reset both, but only load+en B
 	move.b	#$14,-2(a0)
 	bsr.s	opm_wait
-	move.b	#%00111010,(a0)
+	move.b	#0b00111010,(a0)
 	rts
 
 dis_opm_timerb:
@@ -176,7 +179,7 @@ dis_opm_timerb:
 	; reset+disable timers
 	move.b	#$14,-2(a0)
 	bsr.s	opm_wait
-	move.b	#%00110000,(a0)
+	move.b	#0b00110000,(a0)
 	rts
 
 timer_handler:
@@ -205,7 +208,7 @@ print_frame:
 	bsr.s	hexwordlf
 	move.l	(sp)+,d1	; PC
 	bsr.s	hexlongwordlf
-.1:	jmp	.1
+1:	jmp	1b
 
 addr_handler:
 	ori.w	#$0700,sr
@@ -219,12 +222,12 @@ hexword:
 	lea	chartab(pc),a0
 	lea	(msgbuf+4)(pc),a1
 	move.b	#0,(a1)
-.1:
+1:
 	move.b	d1,d2
 	lsr.w	#4,d1
 	and.w	#$F,d2
-	move.b	(a0,d2),-(a1)
-	dbf	d7,.1
+	move.b	(a0,d2.w),-(a1)
+	dbf	d7,1b
 	moveq.l	#$21,d0
 	trap	#$F
 	rts
@@ -263,9 +266,9 @@ load_file:
 	bmi.s	file_done
 	move.w	d0,d1
 	; get file size
-	move.w	#2,-(sp); SEEK_END
-	move.l	#0,-(sp); OFFSET
-	move.w	d0,-(sp); FILENO
+	move.w	#2,-(sp) ; SEEK_END
+	move.l	#0,-(sp) ; OFFSET
+	move.w	d0,-(sp) ; FILENO
 	dc.w	$FF42	; DOS _SEEK
 	cmp.l	#$80000,d0
 	bhs.s	file_close
@@ -348,11 +351,11 @@ print_title:
 	move.l	mt_mod(a1),a1
 	move.b	#$20,(a0)+
 	moveq.l	#19,d0
-.1:	move.b	(a1)+,(a0)+
-	dbeq	d0,.1
-	bne.s	.2
+1:	move.b	(a1)+,(a0)+
+	dbeq	d0,1b
+	bne.s	2f
 	subq.l	#1,a0
-.2:	move.b	#$0D,(a0)+
+2:	move.b	#$0D,(a0)+
 	move.b	#$0A,(a0)+
 	clr.b	(a0)
 	lea	msgbuf(pc),a1
@@ -365,46 +368,46 @@ print_samples:
 	lea	mt_data,a2
 	move.l	mt_mod(a2),a2
 	lea	20(a2),a2
-.1:	lea	msgbuf(pc),a0
+1:	lea	msgbuf(pc),a0
 	move.l	a2,a1
 	moveq.l	#21,d0
 	move.b	#$0D,(a0)+
 	move.b	#$0A,(a0)+
-.2:	move.b	(a1)+,(a0)+
-	dbeq	d0,.2
+2:	move.b	(a1)+,(a0)+
+	dbeq	d0,2b
 	clr.b	(a0)
 	lea	msgbuf(pc),a1
 	moveq.l	#$21,d0
 	trap	#$F
 	lea	30(a2),a2
-	dbra	d1,.1
+	dbra	d1,1b
 	rts
 
 msgbuf:
-	ds.b	128
+	.ds.b	128
 
 chartab:
-	dc.b	"0123456789ABCDEF"
+	.dc.b	'0123456789ABCDEF'
 crlf:
-	dc.b	"\r\n\0"
+	.dc.b	CRLF,0
 berr_msg:
-	dc.b	"BUS ERROR\r\n\0"
+	.dc.b	'BUS ERROR',CRLF,0
 addr_msg:
-	dc.b	"ADDRESS ERROR\r\n\0"
+	.dc.b	'ADDRESS ERROR',CRLF,0
 
-	even
+	.even
 
-	include vis.asm
+	.include vis.asm
 
-	include	ptplayer.asm
+	.include ptplayer_conv.asm
 
-	data
+	.data
 ftab:
-	include	ftab.asm
+	.include ftab.asm
 ptab:
-	include ptab.asm
+	.include ptab.asm
 
-	bss
+	.bss
 sbss:
 modfile:
 	ds.w	$40000
