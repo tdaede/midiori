@@ -423,6 +423,7 @@ _mt_setrep:
 	move.w	PCMACK(a0),d1
 	bra.s	reptest
 dorep:
+	; repeat length 0 automatically stops the channel
 	move.w	d4,DMAINH(a0)
 	move.l	n_loopstart(a4),AUDLC(a1)
 	moveq.l	#0,d0
@@ -1652,15 +1653,16 @@ mt_playvoice:
 	; read length, volume and repeat from sample info table
 	lea	(a3,d1.w),a0
 	move.w	(a0)+,d0		; length
-	bne	.4
+	; UD2: no idle looping on Midiori
+	;bne	.4
 
 	ifne	NULL_IS_CLEARED
 	moveq	#0,d2			; use $0 for empty samples
 	.else
 	; use empty sample
-	move.l	#mt_empty,d2
+	;move.l	#mt_empty,d2
 	.endif
-	move.w	#16,d0
+	;move.w	#16,d0
 
 .4:	move.l	d2,n_start(a2)
 	move.w	d0,n_reallength(a2)
@@ -1705,11 +1707,12 @@ no_offset:
 	beq	.1
 	bhi	set_replen
 	.else
-	bne	set_replen
+	; UD2: no idle looping on Midiori
+	;bne	set_replen
 	.endif
 	; repeat length zero means idle-looping
-	move.w	#16,d3
-.1:	move.l	#mt_empty,d2
+	;move.w	#16,d3
+.1:	;move.l	#mt_empty,d2
 set_replen:
 	move.w	d3,n_replen(a2)
 set_len_start:
