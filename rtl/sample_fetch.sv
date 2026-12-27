@@ -70,15 +70,13 @@ module sample_fetch
   end
 
   // notify CPU that channel parameters have been latched and can be reloaded
-  wire fetch_irq_set = fetch_new_clr;
-  wire fetch_irq_clr = fetch_new_set;
+  logic fetch_irq_set;
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
       fetch_irq <= '0;
     end else begin
       if(stop) fetch_irq <= fetch_irq & ~biu_data[7:0];
       else if(fetch_irq_ack) fetch_irq <= '0;
-      else if(fetch_irq_clr) fetch_irq <= fetch_irq & ~chan_mask;
       else if(fetch_irq_set) fetch_irq <= fetch_irq | chan_mask;
     end
   end
@@ -172,6 +170,15 @@ module sample_fetch
                .en(chan_idx_inc),
                .q(chan_idx));
 
+  // indicates if the previous cycle was a parameter read cycle
+  wire reloading = fetch_state == RD_PARAM && fetch_new[chan_idx];
+  wire just_reloaded;
+  dff just_reloaded_dff(.clk(clk10),
+                        .rst_n(rst10_n),
+                        .en(1'b1),
+                        .d(reloading),
+                        .q(just_reloaded));
+
   always_comb begin
     next_fetch_state = fetch_state;
     chan_idx_clr = 1'b0;
@@ -183,6 +190,7 @@ module sample_fetch
     fetch_active_clr = 1'b0;
     fetch_new_set = 1'b0;
     fetch_new_clr = 1'b0;
+    fetch_irq_set = 1'b0;
     param_load = 1'b0;
     biu_addr_req = 1'b0;
     biu_master_req = 1'b0;
@@ -216,27 +224,29 @@ module sample_fetch
           fetch_param_re = 1'b0;
           next_fetch_state = FETCH;
         end else begin
-           // we need this to end at 0 so don't increment if transitioning
+          // we need this to end at 0 so don't increment if transitioning
           param_idx_inc = 1'b1;
         end
       end
       FETCH: begin
+        // send IRQ if loading from parameter memory
+        if(just_reloaded) begin
+          fetch_irq_set = 1'b1;
+        end
         if(fetch_done) begin
           // if the length hit 0, we need to loop or terminate
           next_fetch_state = SCAN; // will handle case where FIFO full
-          if(fetch_new[chan_idx]) begin
-            // parameter readout indicated we're done
-            fetch_active_clr = 1'b1;
-          end else begin
-            // continued existing fetch, need to loop
-            fetch_new_set = 1'b1;
-          end
+          // work copy no longer valid
+          fetch_new_set = 1'b1;
+          // if we loaded a 0-length parameter, the channel is disabled
+          fetch_active_clr = fetch_new[chan_idx];
         end else if(full[chan_idx]) begin
           // If the channel's FIFO is full, we're done for now and need to
           // write back our current state.
           next_fetch_state = WR_PARAM;
           fetch_param_we = 1'b1;
           param_idx_inc = 1'b1;
+          // parameters loaded so channel is no longer marked as new
           fetch_new_clr = 1'b1;
         end else begin
           // normal case: address is valid
