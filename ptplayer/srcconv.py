@@ -78,7 +78,6 @@ def process(f):
             print(f'\t.endm{x.group(1)}')
         else:
             print(l, end='')
-    print(rsdefs, file=sys.stderr)
 
 if len(sys.argv) < 2:
     process(sys.stdin)

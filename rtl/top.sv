@@ -68,17 +68,21 @@ module top(input wire         clk24,
   sync #(.N(4)) rst16_sync(.clk(clk16), .d(exreset_n), .q(rst16_n));
   sync #(.N(4)) rst24_sync(.clk(clk24), .d(exreset_n), .q(rst24_n));
 
-  logic biu_addr_ack;
   logic [15:0] biu_data;
   logic biu_data_vld;
+  logic [1:0] biu_data_mask;
+  logic [23:1] biu_fetch_addr;
+  logic [1:0] biu_fetch_mask;
+  logic biu_addr_req;
+  logic biu_addr_ack;
+
+  // could be an LDS/UDS output latch if we wanted this
+  logic [1:0] fetch_mask;
+
   wire [15:0] pcm_l;
   wire [15:0] pcm_r;
   wire [15:0] mix_l;
   wire [15:0] mix_r;
-  logic [23:1] biu_fetch_addr;
-  logic biu_addr_req;
-  logic [7:0] cmd_done;
-  wire [7:0] fetch_active;
 
   // latch the register selector when we have a new transfer
   logic [7:0] reg_sel;
@@ -96,9 +100,6 @@ module top(input wire         clk24,
   wire [2:0] cmd_chan = reg_sel[6:4];
 
   // TODO: move bus state machine into BIU module
-
-  // TODO: this really needs more than just DMA status
-  assign cmd_done[7:0] = ~fetch_active;
 
   enum {IDLE,
         SLAVE_READ,
@@ -178,10 +179,18 @@ module top(input wire         clk24,
   logic biu_done_req, biu_done_ack;
   wire fetch_reg_write = write_pulse & frontend_cmd;
   wire [2:0] biu_fetch_chan;
+  wire [7:0] fetch_active;
+  wire [7:0] fetch_irq;
+  wire fetch_irq_ack;
+  // TODO: this really needs more than just DMA status
+  wire [7:0] cmd_done = ~fetch_active;
+  assign irq4_n = ~|fetch_irq;
   sample_fetch #(.LOGDEPTH(QUEUE_LOGDEPTH))
   sample_fetch(.clk10,
                .rst10_n,
                .fetch_active,
+               .fetch_irq,
+               .fetch_irq_ack,
                .reg_write(fetch_reg_write),
                .reg_chan(cmd_chan),
                .reg_idx(cmd_frontend_reg),
@@ -192,6 +201,7 @@ module top(input wire         clk24,
                .biu_data,
                .biu_fetch_addr,
                .biu_fetch_chan,
+               .biu_fetch_mask,
                .biu_addr_req,
                .biu_master_req,
                .biu_master_ack,
@@ -206,6 +216,7 @@ module top(input wire         clk24,
               .cmd_vld(backend_cmd_vld),
               .cmd_enc,
               .cmd_data(biu_data),
+              .cmd_mask(biu_data_mask),
               .cmd_chan,
               .cmd_rdy(backend_cmd_rdy),
               .audio_l(pcm_l),
@@ -230,11 +241,11 @@ module top(input wire         clk24,
   // timeout failure
   // PCM8PPM1 wants address holes at $ECC000 and $ECC100.
   wire address_hole = mercury_mode && !addr_in[7];
-  wire address_hit = addr_in[23:9] == BASE_ADDRESS[23:9];
+  wire address_hit = addr_in[23:9] == BASE_ADDRESS[23:9] && !address_hole;
   // All 3 of these signals are async and rely on the fact that the 3 features
   // exposed by the card are more or less independent and just share I/O
   // buffers.
-  wire cardsel = !card_is_master && address_hit && !address_hole;
+  wire cardsel = !card_is_master && (address_hit || !iack4_n);
   wire midisel; // assigned later
   wire ramsel;  // ditto
 
@@ -355,9 +366,6 @@ module top(input wire         clk24,
             .irq_n(irq2_n),
             .iack_n(iack2_n));
 
-  assign irq4_n = 1'b1;
-
-
   // TODO: move
   wire ram_dtack;
   // invert order and polarity to match PCB silkscreen
@@ -462,6 +470,8 @@ module top(input wire         clk24,
   assign dtack_drv_n = ~(~as_in_n & (reg_dtack | ram_dtack | midi_dtack));
 
   // we only access full words
+  // TODO: we could technically mask only the bytes we want but does it ever
+  // matter???
   assign lds_out_n = as_out_n;
   assign uds_out_n = as_out_n;
 
@@ -478,14 +488,25 @@ module top(input wire         clk24,
   assign xltr_oe_n = ramsel ? card_is_master :
                      midisel ? 1'b0 : maybe_xltr_oe_n;
 
+  // needs to be happen on the same cycle as the read so we don't lose IRQs
+  assign fetch_irq_ack = bus_fsm_state == SLAVE_READ && reg_sel == 8'h83;
+  // TODO: this just sends the level 4 autovector because we don't expose VPA.
+  // We may as well properly support vectored IRQs.
+  wire [7:0] fetch_irq_vec = 8'h28;
+  // active-high flopped copy of iack4_n that we latch when known-stable
+  logic iack4_ff;
+
   always_ff @(posedge clk10) begin
     if(!rst10_n) begin
       write_pulse     <= '0;
       ds_ff           <= '0;
       bus_fsm_state   <= IDLE;
       card_is_master  <= '0;
+      addr_out        <= '0;
+      fetch_mask      <= '0;
       biu_addr_ack    <= '0;
       biu_data_vld    <= '0;
+      biu_data_mask   <= '0;
       br_n            <= 1'b1;
       as_drv_n        <= 1'b1;
       bgack_drv_n     <= 1'b1;
@@ -493,6 +514,7 @@ module top(input wire         clk24,
       reg_sel         <= '0;
       biu_master_ack  <= '0;
       biu_done_ack    <= '0;
+      iack4_ff        <= '0;
     end else begin
       biu_master_ack  <= '0;
       biu_done_ack    <= '0;
@@ -507,6 +529,8 @@ module top(input wire         clk24,
           if(biu_master_req && !dma_disable) br_n <= 1'b0;
           // Prioritize CPU-side access over our own sample fetches.
           if(card_slave_en) begin
+            // latch iack4 state now that it's known-stable
+            iack4_ff <= !iack4_n;
             // latch the register register select
             reg_sel <= addr_in[8:1];
             // activate the data bus drivers early
@@ -532,23 +556,23 @@ module top(input wire         clk24,
           end
         end
         SLAVE_READ: begin
-          if(!reg_sel[7]) begin
-            // First 256B of register space is banked
-            if(pcm8_mode) begin
-              case(reg_sel)
-                8'h00: data_out_reg <= 16'hCAFE; // TODO: version
-                8'h02: data_out_reg <= {8'h00, cmd_done};
-                default: data_out_reg <= 16'hBEEF; // Unimplemented
-              endcase
-            end else begin
-              data_out_reg <= mercury_rdata;
-            end
-          end else begin
+          if(iack4_ff) begin
+            data_out_reg <= {8'h00, fetch_irq_vec};
+          end else if(meta_cmd) begin
             case(reg_sel)
               8'hC0: data_out_reg <= spi_rdata;
               8'hC2: data_out_reg <= {15'h0000, pcm8_mode};
               default: data_out_reg <= 16'hBEEF; // Unimplemented
             endcase
+          end else if(pcm8_mode) begin
+            case(reg_sel)
+              8'h00: data_out_reg <= 16'hCAFE; // TODO: version
+              8'h02: data_out_reg <= {8'h00, cmd_done};
+              8'h83: data_out_reg <= {8'h00, fetch_irq};
+              default: data_out_reg <= 16'hBEEF; // Unimplemented
+            endcase
+          end else begin
+            data_out_reg <= mercury_rdata;
           end
           // TODO: if for some deranged reason we want to support the atomic
           // RMW cycle, here's where we'd look for the LDS/UDS/RW change and
@@ -608,6 +632,7 @@ module top(input wire         clk24,
             // TODO: gross hack to make bus master mode send push FIFO commands
             reg_sel <= {1'b0, biu_fetch_chan, 4'hC};
             addr_out <= biu_fetch_addr;
+            fetch_mask <= biu_fetch_mask;
             biu_data_vld <= 1'b0; // clear previous valid pulse
             bus_fsm_state <= MASTER_ADDRESS;
           end
@@ -626,6 +651,7 @@ module top(input wire         clk24,
             // latch the return data
             biu_data <= data_in;
             biu_data_vld <= 1'b1;
+            biu_data_mask <= fetch_mask;
             bus_fsm_state <= MASTER_ADDRESS_WAIT;
           end
         end

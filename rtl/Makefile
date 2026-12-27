@@ -56,9 +56,10 @@ $(BIN): $(ASC) | $(BUILDDIR)
 	icepack -m1 $(ASC) $@
 	$(CHECKSUM) $@
 
+# TODO: could figure out deps for real but this builds more or less instantly
+.PHONY: $(SIM)
 $(SIM): $(TB) | $(BUILDDIR)
-	export CELLS_SIM=$(CELLS_SIM) && \
-	iverilog -g2012 -gassertions -DNO_VERSION -f $(TB) -o $@
+	CELLS_SIM=$(CELLS_SIM) iverilog -g2012 -gassertions -DNO_VERSION -f $(TB) -o $@
 
 $(BUILDDIR):
 	mkdir -p $@

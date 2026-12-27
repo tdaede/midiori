@@ -12,6 +12,7 @@ module sample_fifo
    input wire cmd_vld,
    input wire [2:0] cmd_enc,
    input wire [15:0] cmd_data,
+   input wire [1:0] cmd_mask, // only used for push
    input wire [2:0] cmd_chan, // only used for push and step
    output wire cmd_rdy,
    output wire [15:0] audio_l,
@@ -76,6 +77,15 @@ module sample_fifo
             .d(cmd_data),
             .q(cmd_data24));
 
+  // need the fetch mask too
+  wire [1:0] cmd_mask24;
+  dff #(2)
+  mask24_ff(.clk(clk24),
+            .rst_n(rst24_n),
+            .en(cmd_vld_early24),
+            .d(cmd_mask),
+            .q(cmd_mask24));
+
   // Return status to BIU. It's okay if this takes a few cycles since we're
   // faster than the BIU can accept another command.
   // TODO: this is dumb, we should just stick the status bit in 10MHz land
@@ -101,7 +111,7 @@ module sample_fifo
   // easier to debug when everything is in a vector vs single signal in generate
   wire [7:0] period_update_vec;
   logic [7:0] sam_en;
-  wire [7:0] lowbyte;
+  wire [7:0] lane;
   wire [7:0] fifo_pop;
   wire [7:0] fifo_push;
   wire [7:0] fifo_clr;
@@ -125,6 +135,20 @@ module sample_fifo
                      .we(cmd_push24),
                      .waddr({1'b0, cmd_chan24, wr_index[cmd_chan24]}),
                      .wdata(cmd_data24));
+  // We need a few extra bits to encode the valid mask for each word.
+  // There is probably a smarter way to do this but we have so much BRAM.
+  // If only Lattice gave us a few extra bits in the BRAM...
+  wire [15:0] side_q;
+  wire [15:0] side_wdata = {14'd0, cmd_mask24};
+  wire [1:0] lane_mask = side_q[1:0];
+  ram256x16 side_ram(.rclk(clk24),
+                     .re(fifo_re),
+                     .raddr({1'b0, slot_chan, rd_index[slot_chan]}),
+                     .rdata(side_q),
+                     .wclk(clk24),
+                     .we(cmd_push24),
+                     .waddr({1'b0, cmd_chan24, wr_index[cmd_chan24]}),
+                     .wdata(side_wdata));
 
   wire [7:0] chan_stop = cmd_stop24 ? cmd_data[7:0] : '0;
   wire [7:0] chan_play = cmd_play24 ? cmd_data[7:0] : '0;
@@ -138,18 +162,19 @@ module sample_fifo
   // storage needs per-channel write enable so we want a flop array
   wire [7:0] chan_mask = 8'h1 << slot_chan;
   wire [7:0] chan_req = advance_sample ? chan_mask : '0;
+  wire solo = ^lane_mask;
   generate
     for(genvar i = 0; i < 8; i++) begin
       // 8-bit samples require toggling the byte lane on every fetch
       // TODO: double check the FIFO empty case
-      wire lowbyte_update = fifo_clr[i] | (chan_req[i] & ~fifo_empty[i]);
-      // fifo_clr always resets lane, else we just toggle
-      wire next_lowbyte = ~fifo_clr[i] & ~lowbyte[i];
-      dff lowbyte_dff(.clk(clk24),
-                      .rst_n(rst24_n),
-                      .en(lowbyte_update),
-                      .d(next_lowbyte),
-                      .q(lowbyte[i]));
+      wire lane_update = fifo_clr[i] | (chan_req[i] & ~fifo_empty[i]);
+      // fifo_clr always resets lane, else we toggle if both lanes are valid
+      wire next_lane = ~fifo_clr[i] & ~solo & ~lane[i];
+      dff lane_dff(.clk(clk24),
+                   .rst_n(rst24_n),
+                   .en(lane_update),
+                   .d(next_lane),
+                   .q(lane[i]));
 
     end
   endgenerate
@@ -159,7 +184,10 @@ module sample_fifo
   // Disabled channels are empty so no need to separately handle that case.
   // TODO: mode select
   wire [7:0] fmt_8bit = '1;
-  wire [7:0] pop_req = chan_req & (~fmt_8bit | lowbyte);
+  // we're in the last lane of a word if it's the low byte (lane 1) or there is
+  // only one valid lane
+  wire last_lane = lane[slot_chan] | solo;
+  wire [7:0] pop_req = chan_req & (~fmt_8bit | {8{last_lane}});
   wire any_pop_req = |pop_req;
   assign fifo_pop = pop_req & ~fifo_empty;
   generate
@@ -204,7 +232,8 @@ module sample_fifo
 
   // select the output data
   // TODO: more formats
-  wire [7:0] sam8b = lowbyte[slot_chan] ? fifo_q[7:0] : fifo_q[15:8];
+  wire low_sel = solo ? lane_mask[0] : lane[slot_chan];
+  wire [7:0] sam8b = low_sel ? fifo_q[7:0] : fifo_q[15:8];
   wire [15:0] sample_raw = (fmt_8bit[slot_chan]) ? {sam8b, 8'h00} : fifo_q;
   wire [15:0] sample_unlatched = empty_read ? '0 : sample_raw;
   // TODO: we can potentially axe this DFF by changing the timing of when we

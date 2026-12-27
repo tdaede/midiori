@@ -7,6 +7,8 @@ module sample_fetch
   (input wire clk10,
    input wire rst10_n,
    output logic [7:0] fetch_active,
+   output logic [7:0] fetch_irq,
+   input wire fetch_irq_ack,
    input wire reg_write,
    input wire [2:0] reg_chan,
    input wire [2:0] reg_idx,
@@ -17,6 +19,7 @@ module sample_fetch
    input wire [15:0] biu_data, // also used for register writes
    output wire [23:1] biu_fetch_addr,
    output logic [2:0] biu_fetch_chan, // channel whose data is being fetched
+   output logic [1:0] biu_fetch_mask, // U/L valid mask for fetch data
    output logic biu_addr_req, // fetch address is ready for consumption
    // bus arbitration control
    output logic biu_master_req, // fetches required
@@ -63,6 +66,20 @@ module sample_fetch
       if(stop) fetch_new <= fetch_new | biu_data[7:0];
       else if(fetch_new_clr) fetch_new <= fetch_new & ~chan_mask;
       else if(fetch_new_set) fetch_new <= fetch_new | chan_mask;
+    end
+  end
+
+  // notify CPU that channel parameters have been latched and can be reloaded
+  wire fetch_irq_set = fetch_new_clr;
+  wire fetch_irq_clr = fetch_new_set;
+  always_ff @(posedge clk10) begin
+    if(!rst10_n) begin
+      fetch_irq <= '0;
+    end else begin
+      if(stop) fetch_irq <= fetch_irq & ~biu_data[7:0];
+      else if(fetch_irq_ack) fetch_irq <= '0;
+      else if(fetch_irq_clr) fetch_irq <= fetch_irq & ~chan_mask;
+      else if(fetch_irq_set) fetch_irq <= fetch_irq | chan_mask;
     end
   end
 
@@ -117,12 +134,12 @@ module sample_fetch
   endgenerate
 
   // current command state
-  logic [23:1] fetch_addr;
-  logic [23:1] fetch_len;
+  logic [23:0] fetch_addr;
+  logic [23:0] fetch_len;
   // load enable for current command state
   logic param_load;
 
-  assign biu_fetch_addr = fetch_addr;
+  assign biu_fetch_addr = fetch_addr[23:1];
 
   // fetch control state machine
   enum {IDLE,
@@ -205,9 +222,15 @@ module sample_fetch
       end
       FETCH: begin
         if(fetch_done) begin
-          // if the length hit 0, we need to loop
-          fetch_new_set = 1'b1; // channel is "new" again
+          // if the length hit 0, we need to loop or terminate
           next_fetch_state = SCAN; // will handle case where FIFO full
+          if(fetch_new[chan_idx]) begin
+            // parameter readout indicated we're done
+            fetch_active_clr = 1'b1;
+          end else begin
+            // continued existing fetch, need to loop
+            fetch_new_set = 1'b1;
+          end
         end else if(full[chan_idx]) begin
           // If the channel's FIFO is full, we're done for now and need to
           // write back our current state.
@@ -257,12 +280,39 @@ module sample_fetch
   always @(*) begin
     casez({host_param_we, param_idx})
       3'b0_00: param_wdata = {8'd0, fetch_addr[23:16]};
-      3'b0_01: param_wdata = {fetch_addr[15:1], 1'b0};
-      3'b0_10: param_wdata = {9'd0, fetch_len[23:17]};
-      3'b0_11: param_wdata = fetch_len[16:1];
+      3'b0_01: param_wdata = fetch_addr[15:0];
+      3'b0_10: param_wdata = {8'd0, fetch_len[23:16]};
+      3'b0_11: param_wdata = fetch_len[15:0];
       3'b1_??: param_wdata = biu_data;
     endcase
   end
+
+  // Timing note:
+  // This signal is relatively expensive to compute and will drive both a byte
+  // enable and the length adjustment computation. The former is cheap and
+  // needs to be ready immediately, while the latter is expensive but can be
+  // delayed a cycle since it will take the BIU at least a cycle to respond
+  // with an ACK. If the BIU ACK behavior changes, we will need to reconsider
+  // this.
+  wire len1 = fetch_len == 24'd1;
+  wire len1p1;
+  dff len1p1_dff(.clk(clk10), .rst_n(rst10_n), .en(1'b1), .d(len1), .q(len1p1));
+
+  // We usually want to subtract a whole word of length, but only subtract
+  // a byte if we're on an odd address or there is just one byte left.
+  wire [1:0] len_sub = (fetch_addr[0] || len1p1) ? 2'd1 : 2'd2;
+
+  wire [23:0] next_len = fetch_len - {22'd0, len_sub};
+  // for odd start address, first fetch wll always clear address LSB
+  // do not care about last address as we don't write that back anyway
+  wire [23:0] next_addr = {(fetch_addr[23:1] + 23'd1), 1'b0};
+
+  // expose relevant bits of address logic as mask control
+  // drop high byte for fetch from odd address
+  assign biu_fetch_mask[1] = !fetch_addr[0];
+  // drop low byte for length 1 fetch from even address
+  assign biu_fetch_mask[0] = !(fetch_addr[0] && len1);
+
 
   // param reg control
   wire [15:0] param_rdata;
@@ -275,17 +325,17 @@ module sample_fetch
         // 1-cycle behind read address
         case(param_idx)
           2'h1: fetch_addr[23:16] <= param_rdata[7:0];
-          2'h2: fetch_addr[15:1] <= param_rdata[15:1];
-          2'h3: fetch_len[23:17] <= param_rdata[6:0];
-          2'h0: fetch_len[16:1] <= param_rdata[15:0];
+          2'h2: fetch_addr[15:0] <= param_rdata[15:0];
+          2'h3: fetch_len[23:16] <= param_rdata[7:0];
+          2'h0: fetch_len[15:0] <= param_rdata[15:0];
         endcase
       end
       // TODO: do we save resources with a single adder over 2 cycles?
       // Seems unlikely given small inc/dec carry chains vs all the muxes
       // required for the latter.
       if(biu_addr_ack) begin
-        fetch_addr <= fetch_addr + 23'd1;
-        fetch_len <= fetch_len - 23'd1;
+        fetch_addr <= next_addr;
+        fetch_len <= next_len;
       end
     end
   end

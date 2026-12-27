@@ -240,27 +240,27 @@ CUSTOM		equ	CARD_BASE
 ;INTENA		equ	$09a
 ;INTREQ		equ	$09c
 AUD0LC		equ	$000
-AUD0LEN		equ	$006
+AUD0LEN		equ	$004
 AUD0VOL		equ	$012
 AUD1LC		equ	$020
-AUD1LEN		equ	$026
+AUD1LEN		equ	$024
 AUD1VOL		equ	$032
 AUD2LC		equ	$040
-AUD2LEN		equ	$046
+AUD2LEN		equ	$044
 AUD2VOL		equ	$052
 AUD3LC		equ	$060
-AUD3LEN		equ	$066
+AUD3LEN		equ	$064
 AUD3VOL		equ	$072
 
 
 PCMDIS		equ	$100
 PCMENA		equ	$102
 DMAINH		equ	$104
-
+PCMACK		equ	$106
 
 ; Audio channel registers
 AUDLC		equ	$0
-AUDLEN		equ	$6
+AUDLEN		equ	$4
 ;AUDPER		equ	$6
 AUDSTEP		equ	$10
 AUDVOL		equ	$12
@@ -384,7 +384,7 @@ _mt_setrep:
 ; Set repeat sample pointers and lengths.
 ; Called by main program, for example out of a copper-interrupt.
 
-	movem.l	a0/a4,-(sp)
+	;movem.l	a0/a4,-(sp)
 
 	; reset audio interrupt flags
 	;lea	CUSTOM+INTREQ,a0
@@ -412,17 +412,32 @@ _mt_setrep:
 	;move.w	mt_chan4+n_replen(a4),AUD3LEN-INTREQ(a0)
 	; new
 	lea	CUSTOM,a0
-	; TODO: probably want IRQs off here
-	move.w	#1,DMAINH(a0)
-	move.l	mt_chan1+n_loopstart(a4),AUD0LC(a0)
-	move.w	mt_chan1+n_replen(a4),AUD0LEN(a0)
-	move.l	mt_chan2+n_loopstart(a4),AUD1LC(a0)
-	move.w	mt_chan2+n_replen(a4),AUD1LEN(a0)
-	move.l	mt_chan3+n_loopstart(a4),AUD2LC(a0)
-	move.w	mt_chan3+n_replen(a4),AUD2LEN(a0)
-	move.l	mt_chan4+n_loopstart(a4),AUD3LC(a0)
-	move.w	mt_chan4+n_replen(a4),AUD3LEN(a0)
-	move.w	#0,DMAINH(a0)
+	move.l	a0,a1
+	lea	mt_chan1(a4),a4
+	; constants for DMA en/dis
+	moveq.l	#0,d3
+	moveq.l	#1,d4
+	; don't want timer firing while we do this
+	move.w	sr,d2
+	ori.w	#$0700,sr
+	move.w	PCMACK(a0),d1
+	bra.s	reptest
+dorep:
+	move.w	d4,DMAINH(a0)
+	move.l	n_loopstart(a4),AUDLC(a1)
+	moveq.l	#0,d0
+	move.w	n_replen(a4),d0
+	add.l	d0,d0
+	move.l	d0,AUDLEN(a1)
+	move.w	d3,DMAINH(a0)
+repinc:
+	lea	n_sizeof(a4),a4
+	lea	$20(a1),a1
+reptest:
+	lsr.w	#1,d1
+	bcs.s	dorep
+	beq.s	irqdone
+	bra.s	repinc
 	; end new
 
 	.else	; !MINIMAL
@@ -445,8 +460,9 @@ _mt_setrep:
 	move.w	mt_chan4+n_replen(a4),AUD3LEN-INTREQ(a0)
 4:
 	.endif
-
-	movem.l	(sp)+,a0/a4
+irqdone:
+	;movem.l	(sp)+,a0/a4
+	move.w	d2,sr
 	rts
 	.endif	; NO_TIMERS
 
@@ -582,6 +598,7 @@ _mt_end:
 ; a6 = CUSTOM
 
 	DISABLE
+	move.w	#$00ff,PCMDIS(a6)
 	.ifdef	SDATA
 	clr.b	mt_Enable(a4)
 	lea	mt_chan1(a4),a0
@@ -609,8 +626,6 @@ _mt_end:
 	move.w	d0,AUD1VOL(a6)
 	move.w	d0,AUD2VOL(a6)
 	move.w	d0,AUD3VOL(a6)
-	;move.w	#$000f,DMACON(a6)
-	move.w	#$000f,PCMDIS(a6)
 	ENABLE
 	rts
 
@@ -1817,7 +1832,10 @@ set_period:
 	move.b	d7,n_tremolopos(a2)
 
 3:	move.l	n_start(a2),AUDLC(a5)
-	move.w	n_length(a2),AUDLEN(a5)
+	moveq.l	#0,d1
+	move.w	n_length(a2),d1
+	add.l	d1,d1
+	move.l	d1,AUDLEN(a5)
 	;move.w	d2,AUDPER(a5)
 	; TODO: cleanup
 	movem.l	d0/a0,-(sp)
@@ -2548,7 +2566,10 @@ do_retrigger:
 	;move.w	d0,DMACON(a6)
 	move.w	d0,PCMDIS(a6)
 	move.l	n_start(a2),AUDLC(a5)
-	move.w	n_length(a2),AUDLEN(a5)
+	moveq.l	#0,d1
+	move.w	n_length(a2),d1
+	add.l	d1,d1
+	move.l	d1,AUDLEN(a5)
 	lea	mt_dmaon(pc),a0
 	or.w	d0,(a0)
 	rts

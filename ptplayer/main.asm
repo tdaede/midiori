@@ -56,15 +56,8 @@ bssloop:
 	move.w	d0,$184(a6)	; mercury mode
 	move.b	d0,$90(a6)	; disable EXREQ
 	move.w	#1,$184(a6)	; pcm8 mode
-	; stop the card
-	move.w	#1,$104(a6)	; disable DMA
-	moveq.l	#0,d0
-	move.w	#$00FF,$100(a6) ; disable all channels
-	move.w	d0,$04(a6)      ; clear length upper word
-	move.w	d0,$24(a6)
-	move.w	d0,$44(a6)
-	move.w	d0,$64(a6)
-	move.w	d0,$104(a6)	; enable DMA
+	; disable all channels
+	move.w	#$00FF,$100(a6)
 	; clear volume
 	move.w	d0,$12(a6)
 	move.w	d0,$32(a6)
@@ -75,14 +68,13 @@ bssloop:
 	moveq.l	#$6a,d0
 	trap	#$F
 	tst.l	d0
-	bne.s	done ; installation failed
-	; setup ctrl-C handler
-	; this does not need to be restored as the OS manages this per-process
-	; DOS	_INTVCS(vec(_CTRLVC), ctrlc_handler)
-	pea	ctrlc_handler(pc)
-	move.w	#$FFF1,-(sp)
-	dc.w	$FF25
-	addq.l	#6,sp
+	bne	done ; installation failed
+	; IOCS _B_INTVCS($28, card_handler)
+	moveq.l	#$28,d1
+	lea	card_handler(pc),a1
+	moveq.l	#$80,d0
+	trap	#$F
+	move.l	d0,old_int4
 	; load MOD
 	lea	modfile,a0
 	moveq.l	#0,d0
@@ -110,14 +102,22 @@ bssloop:
 	trap	#$F
 	btst	#1,d0
 	beq.s	1b
-ctrlc_handler:
+	; player done
+	; disable all channels
+	move.w	#$00FF,$100(a6)
 	; disable OPM timer
 	jsr	dis_opm_timerb
+	; IOCS _OPMINTST($28, old_int4)
+	moveq.l	#$28,d1
+	move.l	old_int4,a1
+	moveq.l	#$80,d0
+	trap	#$F
 	; IOCS _OPMINTST(NULL)
 	moveq.l	#0,d1
 	move.l	d1,a1
 	moveq.l	#$6a,d0
 	trap	#$F
+	; print an extra newline
 	lea	crlf(pc),a1
 	moveq.l	#$21,d0
 	trap	#$F
@@ -188,6 +188,12 @@ timer_handler:
 	lea	CARD_BASE,a6
 	jsr	_mt_music
 	jsr	_mt_dmaon
+	;jsr	_mt_setrep
+	movem.l	(sp)+,d0-d7/a0-a6
+	rte
+
+card_handler:
+	movem.l	d0-d7/a0-a6,-(sp)
 	jsr	_mt_setrep
 	movem.l	(sp)+,d0-d7/a0-a6
 	rte
@@ -411,6 +417,8 @@ ptab:
 sbss:
 modfile:
 	ds.w	$40000
+old_int4:
+	ds.l	1
 stack_buf:
 	ds.w	$1000
 stack_base:
