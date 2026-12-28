@@ -154,6 +154,16 @@ module sample_fifo
                      .waddr({1'b0, cmd_chan24, wr_index[cmd_chan24]}),
                      .wdata(side_wdata));
 
+
+  wire empty_read;
+  // latch empty status so we know if we actually got anything
+  dff empty_dff(.clk(clk24),
+                .rst_n(rst24_n),
+                .en(sample_read),
+                .d(fifo_empty[slot_chan]),
+                .q(empty_read));
+
+
   wire [7:0] chan_stop = cmd_stop24 ? cmd_data[7:0] : '0;
   wire [7:0] chan_play = cmd_play24 ? cmd_data[7:0] : '0;
 
@@ -195,18 +205,29 @@ module sample_fifo
     end
   end
 
-  wire last_lane = lane[slot_chan] == max_lane;
+  // need to buffer the current lane as a clear could come in between sample
+  // read and use
+  wire [1:0] cur_lane;
+  dff #(2) cur_lane_dff(.clk(clk24),
+                        .rst_n(rst24_n),
+                        .en(sample_read),
+                        .d(lane[slot_chan]),
+                        .q(cur_lane));
 
+  wire last_lane = cur_lane == max_lane;
+
+  // Indicates we are attempting to advance the sample index after successfully
+  // reading a word. This prevents us from toggling until we're actually getting
+  // valid sample data out of the FIFO.
   generate
     for(genvar i = 0; i < 8; i++) begin
-      // TODO: double check the FIFO empty case
-      wire lane_update = fifo_clr[i] | (chan_req[i] & ~fifo_empty[i]);
-      // fifo_clr always resets lane, else we toggle if both lanes are valid
+      wire lane_update = fifo_clr[i] || (slot_chan == i && sample_advance);
+      // fifo_clr always resets lane, else we move to next
       logic [1:0] next_lane;
-      always_comb begin
+      always @(*) begin
         if(fifo_clr[i]) begin
           next_lane = '0;
-        end else if(last_lane) begin
+        end else if(lane[i] == max_lane) begin
           // in this case, we can assume we're the current channel as the
           // enable signal is predicated on this
           next_lane = '0;
@@ -223,13 +244,9 @@ module sample_fifo
     end
   endgenerate
 
-  // Pop from the FIFO if we're in 16-bit mode, or if we just consumed the
-  // low byte of the current word in 8-bit mode.
+  // Pop from the FIFO if we consumed the last sample from the current word.
   // Disabled channels are empty so no need to separately handle that case.
-
-  // we're in the last lane of a word if it's the low byte (lane 1) or there is
-  // only one valid lane
-  wire [7:0] pop_req = chan_req & (~fmt_8bit | {8{last_lane}});
+  wire [7:0] pop_req = chan_req & {8{last_lane}};
   wire any_pop_req = |pop_req;
   assign fifo_pop = pop_req & ~fifo_empty;
   generate
@@ -245,15 +262,6 @@ module sample_fifo
                  .clr(fifo_clr[i]));
     end
   endgenerate
-
-  // latch empty status so we can send 0s instead of garbage
-  wire empty_read;
-  dff empty_dff(.clk(clk24),
-                .rst_n(rst24_n),
-                .en(sample_read),
-                .d(fifo_empty[slot_chan]),
-                .q(empty_read));
-
 
   // need to track whether or not we've seen a sample before so we can track the
   // posedge of the fetch_first flag
@@ -309,18 +317,17 @@ module sample_fifo
   // select the output data
   // start by selecting byte lane for 8bit and ADPCM formats
   logic low_sel;
-  always_comb begin
+  always @(*) begin
     if(solo) begin
       low_sel = byte_mask[0];
     end else if(fmt_8bit[slot_chan]) begin
-      low_sel = lane[slot_chan][0];
+      low_sel = cur_lane[0];
     end else begin
       // don't care if 16-bit, assume ADPCM
-      low_sel = lane[slot_chan][1];
+      low_sel = cur_lane[1];
     end
   end
 
-  // if the high (first) lane is invalid, we need to add 2 to the lane count
   wire [7:0] sam8b = low_sel ? fifo_q[7:0] : fifo_q[15:8];
   wire [15:0] sample_raw = !fmt_16bit[slot_chan] ? {sam8b, 8'h00} : fifo_q;
   wire [15:0] sample_unlatched = empty_read ? '0 : sample_raw;
@@ -331,7 +338,7 @@ module sample_fifo
   wire sample_dff_en = need_adpcm_decode ? adpcm_done : sample_capture;
 
   // decode ADPCM samples. These will end up back in the sample buffer.
-  wire [3:0] adpcm_nybble = lane[slot_chan][0] ? sam8b[3:0] : sam8b[7:4];
+  wire [3:0] adpcm_nybble = cur_lane[0] ? sam8b[3:0] : sam8b[7:4];
   wire decode_start = sample_capture & need_adpcm_decode;
   wire [11:0] adpcm_word;
   adpcm_decoder adpcm_decoder(.clk24,
@@ -340,7 +347,7 @@ module sample_fifo
                               .nybble(adpcm_nybble),
                               .clear(sample_is_new),
                               .start(decode_start),
-                              .tag(lane[slot_chan][0]),
+                              .tag(cur_lane[0]),
                               .audio(adpcm_word),
                               .valid(adpcm_done),
                               .idle());
@@ -415,18 +422,17 @@ module sample_fifo
   // we align the sample read so it's captured by the time volume is read out
   assign sample_read = slot_phase == 6'd0;
   assign sample_capture = slot_phase == 6'd1;
-  assign sample_advance = expired && slot_phase == 6'd2;
-  assign no_sample_advance = !expired && slot_phase == 6'd2;
-  // volume address on 2 -> data valid on 3
-  wire latch_vol = slot_phase == 6'd3;
+  assign sample_advance = !empty_read && expired && slot_phase == 6'd2;
+  // We need to filter empty read cycles and only look at ones where
+  // the sample hardware _could_ have advanced and didn't.
+  assign no_sample_advance = !empty_read && !expired && slot_phase == 6'd2;
+
 
   // volume and mixing
-  // clear when counter is about to wrap
-  wire mix_clr = slot_count == '1;
-  wire mix_start = slot_phase == 6'h12; // need to wait for ADPCM decode
-  wire [15:0] mix;
-  wire mix_done; // TODO: not currently used, is this actually useful?
 
+
+  // volume read address on 2 -> data valid on 3
+  wire latch_vol = slot_phase == 6'd3;
   wire [8:0] vol;
   dff #(9) vol_dff(.clk(clk24),
                    .rst_n(rst24_n),
@@ -434,6 +440,11 @@ module sample_fifo
                    .d(param_rdata[8:0]),
                    .q(vol));
 
+  // clear when counter is about to wrap
+  wire mix_clr = slot_count == '1;
+  wire mix_start = slot_phase == 6'h10; // need to wait for ADPCM decode
+  wire mix_done; // TODO: not currently used, is this actually useful?
+  wire [15:0] mix;
   sample_mix sample_mix(.clk(clk24),
                         .rst_n(rst24_n),
                         .clr(mix_clr),
