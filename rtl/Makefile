@@ -18,6 +18,7 @@ PNR = $(OUTPATH)_pnr.txt
 SIM = $(OUTPATH).sim
 RECOVERY = $(BUILDDIR)/recovery.bin
 MULTI = $(BUILDDIR)/multi.bin
+FLASH = $(BUILDDIR)/flash.bin
 
 # make version without dep so it's always up to date with RTL
 VERSION := $(shell date +"%Y%m%d")
@@ -72,5 +73,13 @@ $(RECOVERY): $(BIN) | $(BUILDDIR)
 
 $(MULTI): $(BIN) $(RECOVERY) | $(BUILDDIR)
 	icemulti -c -a18 $(RECOVERY) $(BIN) -o $@
+
+# flash target just multi padded to full flash size
+.PHONY: flash
+flash: $(FLASH)
+
+$(FLASH): $(MULTI)
+	dd if=/dev/zero bs=1m count=1 | LC_ALL=C tr '\0' '\377' > $@
+	dd if=$(MULTI) of=$@ conv=notrunc
 
 -include $(DESIGN_DEPS)
