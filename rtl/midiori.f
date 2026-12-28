@@ -7,6 +7,8 @@ sample_fetch.sv
 sample_timer.sv
 sample_fifo.sv
 sample_mix.sv
+adpcm_decoder.sv
+adpcm_ram.sv
 sync.sv
 toggle_sync.sv
 dff.sv

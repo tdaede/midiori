@@ -7,6 +7,7 @@ module adpcm_tb;
   logic [3:0] nybble;
   logic clear;
   logic start;
+  logic tag;
   logic [11:0] audio;
   logic valid;
   logic idle;
@@ -32,6 +33,7 @@ module adpcm_tb;
     clk = '0;
     start = '0;
     clear = '0;
+    tag = '0;
     rst_n = 1'b0;
     $readmemh("bos.hex", compressed);
     @(posedge clk);
@@ -53,6 +55,7 @@ module adpcm_tb;
       for(int j = 0; j < len; j++) begin
         while(!idle) @(posedge clk);
         nybble = 4'(compressed[base + j/2] >> {j[0], 2'b00});
+        tag = j[0];
         start = 1'b1;
         @(posedge clk) #0;
         start = 1'b0;
@@ -65,6 +68,7 @@ module adpcm_tb;
       for(int j = 0; j < FOOTER_LEN; j++) begin
         while(!idle) @(posedge clk);
         nybble = j[0] ? 4'h0 : 4'h8;
+        tag = j[0];
         start = 1'b1;
         @(posedge clk) #0;
         start = 1'b0;
@@ -88,6 +92,7 @@ module adpcm_tb;
                               .nybble,
                               .clear,
                               .start,
+                              .tag,
                               .audio,
                               .valid,
                               .idle);

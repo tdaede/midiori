@@ -1,11 +1,8 @@
 `default_nettype none
 
-
 // Algorithm adapted from a very old version of Sox, which in turn cites
 // "PC Telephony - The complete guide to designing, building and programming
 // systems using Dialogic and Related Hardware" by Bob Edgar
-
-// This code was written in a rush before Comiket. I'm sorry.
 
 module adpcm_decoder(input wire clk24,
                      input wire rst24_n,
@@ -13,17 +10,23 @@ module adpcm_decoder(input wire clk24,
                      input wire [3:0] nybble,
                      input wire clear,
                      input wire start,
-                     input wire recall,
+                     input wire tag,
                      output logic [11:0] audio,
                      output logic valid,
                      output logic idle);
 
   // need to track clear signal for a cycle so it can make it past start
   logic clear_ff;
+  // nybble lane "tag" for our current sample. As we always alternate, this
+  // allows us to avoid re-decoding the same sample, which would mess up the
+  // predictor state.
+  logic tag_ff;
+
   // there aren't really useful names for these states so just use a counter
+  // TODO: is there anything better than a number for these?
   logic [3:0] count;
   // sequencer-driven control signals
-  wire rw_chan_step = count[0] && count != 4'hD;
+  wire rw_chan_step = count[0];
   wire read_step_tbl = count == 4'h2;
   wire neg = count == 4'h8;
   wire add_last = count == 4'h9;
@@ -54,16 +57,14 @@ module adpcm_decoder(input wire clk24,
   assign raddr = read_step_tbl ? {2'h0, rdata[5:0]} :
                  force_zero ? 8'd49 : {4'h8, chan, rw_chan_step};
   assign waddr = {4'h8, chan, rw_chan_step};
-  assign wdata = rw_chan_step ? {10'h0, step_idx} : {4'h0, last};
+  assign wdata = rw_chan_step ? {10'h0, step_idx} : {3'h0, tag_ff, last};
   assign audio = last;
-  // output is valid earlier than we actually finish
-  // making this a oneshot is nice for downstream logic
-  assign valid = count == 4'hB;
+  // output is valid earlier than we actually finish, this is mostly for TB
   assign idle = count == '1;
 
 
-  wire [4:0] code_to_adj = !code[2] ? 5'h1F :
-             {1'b0, ({3'b0, code[1:0]} + 4'd1), 1'b0};
+  wire [4:0] code_sum = {({2'b0, code[1:0]} + 4'd1), 1'b0};
+  wire [4:0] code_to_adj = !code[2] ? 5'h1F : code_sum;
   logic [4:0] adj;
 
   // sums require 3 extra bits as we only saturate at the end
@@ -90,8 +91,13 @@ module adpcm_decoder(input wire clk24,
   always_ff @(posedge clk24) begin
     if(!rst24_n) begin
       count <= '1;
+      valid <= '0;
     end else begin
       // don't care about start being asserted mid-sequence
+      valid <= '0;
+      if(count != '1) begin
+        count <= count + 4'd1;
+      end
       case(count)
         4'h0: begin
           // BRAM last read
@@ -100,6 +106,11 @@ module adpcm_decoder(input wire clk24,
         4'h1: begin
           // BRAM step_idx read
           last <= rdata[11:0];
+          // bail here if we don't actually want to decode
+          if(!clear_ff && tag_ff == rdata[12]) begin
+            valid <= 1'b1;
+            count <= '1;
+          end
         end
         4'h2: begin
           // BRAM step table read
@@ -134,6 +145,7 @@ module adpcm_decoder(input wire clk24,
           // saturate on overflow
           last <= acc_sat12;
           step_idx <= step_sat;
+          valid <= 1'b1;
         end
         4'hB: begin
           // write step_idx value to BRAM
@@ -141,28 +153,19 @@ module adpcm_decoder(input wire clk24,
         end
         4'hC: begin
           // write sample value to BRAM
-        end
-        4'hD: begin
-          // read last sample value from BRAM
-        end
-        4'hE: begin
-          last <= rdata[11:0];
+          // move to idle
+          count <= '1;
         end
         default: ; // keep lint happy
       endcase
 
       if(start) begin
         clear_ff <= clear;
+        tag_ff <= tag;
         count <= '0;
         acc <= '0;
         code <= nybble[3:0];
         chan <= chan_idx;
-      end else if (recall) begin
-        count <= 4'hD;
-      end else if(count == 4'hC) begin
-        count <= '1;
-      end else if(count != '1) begin
-        count <= count + 4'd1;
       end
     end
   end

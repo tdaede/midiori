@@ -56,6 +56,7 @@ module sample_fifo
   wire cmd_stop24 = cmd_pend24 && cmd_enc24 == `CMD_STOP;
   wire cmd_play24 = cmd_pend24 && cmd_enc24 == `CMD_PLAY;
   wire cmd_step24 = cmd_pend24 && cmd_enc24 == `CMD_STEP;
+  wire cmd_form24 = cmd_pend24 && cmd_enc24 == `CMD_FORM;
   wire cmd_vol24  = cmd_pend24 && cmd_enc24 == `CMD_VOL;
 
   // same note as above but for command channel index
@@ -113,7 +114,7 @@ module sample_fifo
   // easier to debug when everything is in a vector vs single signal in generate
   wire [7:0] period_update_vec;
   logic [7:0] sam_en;
-  wire [7:0] lane;
+  wire [7:0][1:0] lane; // need 4 lanes per word for ADPCM
   wire [7:0] fifo_pop;
   wire [7:0] fifo_push;
   wire [7:0] fifo_clr;
@@ -142,7 +143,7 @@ module sample_fifo
   // If only Lattice gave us a few extra bits in the BRAM...
   wire [15:0] side_rdata;
   wire [15:0] side_wdata = {13'd0, cmd_first24, cmd_mask24};
-  wire [1:0] lane_mask = side_rdata[1:0];
+  wire [1:0] byte_mask = side_rdata[1:0];
   wire fetch_first = side_rdata[2];
   ram256x16 side_ram(.rclk(clk24),
                      .re(fifo_re),
@@ -162,45 +163,72 @@ module sample_fifo
   // channel wants to advance the sample pointers (FIFO and/or lane)
   wire sample_advance;
 
-  // need to track whether or not we've seen a sample before so we can
-  // track the "posedge" of the fetch_first flag
-  wire [7:0] first;
-  wire [7:0] first_set = fifo_pop | fifo_clr);
-  wire [7:0] first_clr =  ? chan_mask : '0;
-  dff first_dff(.clk(clk24),
-                .rst_n(rst24_n),
-                .en(first_set | first_clr),
-                .d(first_set & ~first_clr),
-                .q(first[i]));
-
-
   // storage needs per-channel write enable so we want a flop array
   wire [7:0] chan_mask = 8'h1 << slot_chan;
   wire [7:0] chan_req = sample_advance ? chan_mask : '0;
-  wire solo = ^lane_mask;
+  wire solo = ^byte_mask;
+
+  // TODO: should not be global
+  wire [1:0] fmt;
+  dff #(2) fmt_dff(.clk(clk24),
+                   .rst_n(rst24_n),
+                   .en(cmd_form24),
+                   .d(cmd_data24[1:0]),
+                   .q(fmt));
+  // TODO: use same encodings as PCM8 driver
+  // 0=signed 8-bit PCM
+  // 1=signed 16-bit PCM
+  // 2=unsigned 8-bit PCM (WAV playback)
+  // 3=OKI ADPCM
+  wire [7:0] fmt_adpcm = {8{fmt == 2'd3}};
+  wire [7:0] fmt_8bit = {8{~fmt[0]}};
+  wire [7:0] fmt_16bit = {8{fmt == 2'd3}};
+
+  logic [1:0] max_lane;
+  always_comb begin
+    if(fmt_16bit[slot_chan]) begin
+      max_lane = 2'd0;
+    end else if(fmt_8bit[slot_chan]) begin
+      max_lane = (solo) ? 2'd0 : 2'd1;
+    end else begin // ADPCM
+      max_lane = (solo) ? 2'd1 : 2'd3;
+    end
+  end
+
+  wire last_lane = lane[slot_chan] == max_lane;
+
   generate
     for(genvar i = 0; i < 8; i++) begin
-      // 8-bit samples require toggling the byte lane on every fetch
       // TODO: double check the FIFO empty case
       wire lane_update = fifo_clr[i] | (chan_req[i] & ~fifo_empty[i]);
       // fifo_clr always resets lane, else we toggle if both lanes are valid
-      wire next_lane = ~fifo_clr[i] & ~solo & ~lane[i];
-      dff lane_dff(.clk(clk24),
-                   .rst_n(rst24_n),
-                   .en(lane_update),
-                   .d(next_lane),
-                   .q(lane[i]));
+      logic [1:0] next_lane;
+      always_comb begin
+        if(fifo_clr[i]) begin
+          next_lane = '0;
+        end else if(last_lane) begin
+          // in this case, we can assume we're the current channel as the
+          // enable signal is predicated on this
+          next_lane = '0;
+        end else begin
+          next_lane = lane[i] + 2'd1;
+        end
+      end
+
+      dff #(2) lane_dff(.clk(clk24),
+                        .rst_n(rst24_n),
+                        .en(lane_update),
+                        .d(next_lane),
+                        .q(lane[i]));
     end
   endgenerate
 
   // Pop from the FIFO if we're in 16-bit mode, or if we just consumed the
   // low byte of the current word in 8-bit mode.
   // Disabled channels are empty so no need to separately handle that case.
-  // TODO: mode select
-  wire [7:0] fmt_8bit = '1;
+
   // we're in the last lane of a word if it's the low byte (lane 1) or there is
   // only one valid lane
-  wire last_lane = lane[slot_chan] | solo;
   wire [7:0] pop_req = chan_req & (~fmt_8bit | {8{last_lane}});
   wire any_pop_req = |pop_req;
   assign fifo_pop = pop_req & ~fifo_empty;
@@ -226,6 +254,40 @@ module sample_fifo
                 .d(fifo_empty[slot_chan]),
                 .q(empty_read));
 
+
+  // need to track whether or not we've seen a sample before so we can track the
+  // posedge of the fetch_first flag
+
+  wire no_sample_advance;   // assigned in timing section
+  wire [7:0] new_word;
+  wire [7:0] new_word_set = fifo_pop | fifo_clr;
+  wire [7:0] new_word_clr = no_sample_advance ? chan_mask : '0;
+  wire [7:0] new_word_en = new_word_set | new_word_clr;
+  wire [7:0] new_word_d = new_word_set & ~new_word_clr;
+  generate
+    for(genvar i = 0; i < 8; i++) begin
+      dff new_word_dff(.clk(clk24),
+                       .rst_n(rst24_n),
+                       .en(new_word_en[i]),
+                       .d(new_word_d[i]),
+                       .q(new_word[i]));
+    end
+  endgenerate
+
+  // Pop fires after sample read so we want to latch this when actually reading
+  // the sample from the BRAM instead of when we latch the sample.
+  // If the FIFO is empty, we don't want to indicate that a new sample has
+  // been fetched.
+  wire chan_new_word;
+  dff chan_new_word_dff(.clk(clk24),
+                        .rst_n(rst24_n),
+                        .en(sample_read),
+                        .d(new_word[slot_chan] && !fifo_empty[slot_chan]),
+                        .q(chan_new_word));
+  // When asserted, the sample playback system is seeing the start of a group
+  // of samples. This is necessary for resetting ADPCM state.
+  wire sample_is_new = chan_new_word & fetch_first;
+
   // tell the BIU that we popped
   wire popped_early;
   toggle_sync popped_sync(.clksrc(clk24),
@@ -245,18 +307,48 @@ module sample_fifo
                          .q(popped_idx));
 
   // select the output data
-  // TODO: more formats
-  wire low_sel = solo ? lane_mask[0] : lane[slot_chan];
+  // start by selecting byte lane for 8bit and ADPCM formats
+  logic low_sel;
+  always_comb begin
+    if(solo) begin
+      low_sel = byte_mask[0];
+    end else if(fmt_8bit[slot_chan]) begin
+      low_sel = lane[slot_chan][0];
+    end else begin
+      // don't care if 16-bit, assume ADPCM
+      low_sel = lane[slot_chan][1];
+    end
+  end
+
+  // if the high (first) lane is invalid, we need to add 2 to the lane count
   wire [7:0] sam8b = low_sel ? fifo_q[7:0] : fifo_q[15:8];
-  wire [15:0] sample_raw = (fmt_8bit[slot_chan]) ? {sam8b, 8'h00} : fifo_q;
+  wire [15:0] sample_raw = !fmt_16bit[slot_chan] ? {sam8b, 8'h00} : fifo_q;
   wire [15:0] sample_unlatched = empty_read ? '0 : sample_raw;
-  // TODO: we can potentially axe this DFF by changing the timing of when we
-  // send the pop signal
-  wire [15:0] sample;
+
   wire sample_capture;
+  wire adpcm_done;
+  wire need_adpcm_decode = fmt_adpcm[slot_chan] && !empty_read;
+  wire sample_dff_en = need_adpcm_decode ? adpcm_done : sample_capture;
+
+  // decode ADPCM samples. These will end up back in the sample buffer.
+  wire [3:0] adpcm_nybble = lane[slot_chan][0] ? sam8b[3:0] : sam8b[7:4];
+  wire decode_start = sample_capture & need_adpcm_decode;
+  wire [11:0] adpcm_word;
+  adpcm_decoder adpcm_decoder(.clk24,
+                              .rst24_n,
+                              .chan_idx(slot_chan),
+                              .nybble(adpcm_nybble),
+                              .clear(sample_is_new),
+                              .start(decode_start),
+                              .tag(lane[slot_chan][0]),
+                              .audio(adpcm_word),
+                              .valid(adpcm_done),
+                              .idle());
+  wire [15:0] adpcm_ext = {{4{adpcm_word[11]}}, adpcm_word};
+  wire [15:0] sample;
   dff #(16) sample_dff(.clk(clk24),
                        .rst_n(rst24_n),
-                       .en(sample_capture),
+                       .en(sample_dff_en),
                        .d(sample_unlatched),
                        .q(sample));
 
@@ -275,7 +367,8 @@ module sample_fifo
                       (cmd_vol24 & host_write_en) |
                       cmd_push24 |
                       cmd_stop24 |
-                      cmd_play24);
+                      cmd_play24 |
+                      cmd_form24);
 
   wire [15:0] param_writeback;
   wire [15:0] param_wdata = host_write_en ? cmd_data24 : param_writeback;
@@ -323,20 +416,30 @@ module sample_fifo
   assign sample_read = slot_phase == 6'd0;
   assign sample_capture = slot_phase == 6'd1;
   assign sample_advance = expired && slot_phase == 6'd2;
+  assign no_sample_advance = !expired && slot_phase == 6'd2;
+  // volume address on 2 -> data valid on 3
+  wire latch_vol = slot_phase == 6'd3;
 
   // volume and mixing
   // clear when counter is about to wrap
   wire mix_clr = slot_count == '1;
-  // volume address on 2 -> data valid on 3
-  wire mix_start = slot_phase == 6'd3;
+  wire mix_start = slot_phase == 6'h12; // need to wait for ADPCM decode
   wire [15:0] mix;
   wire mix_done; // TODO: not currently used, is this actually useful?
+
+  wire [8:0] vol;
+  dff #(9) vol_dff(.clk(clk24),
+                   .rst_n(rst24_n),
+                   .en(latch_vol),
+                   .d(param_rdata[8:0]),
+                   .q(vol));
+
   sample_mix sample_mix(.clk(clk24),
                         .rst_n(rst24_n),
                         .clr(mix_clr),
                         .start(mix_start),
                         .sample_in(sample),
-                        .volume(param_rdata[8:0]),
+                        .volume(vol),
                         .sample_out(mix),
                         .done(mix_done));
 
