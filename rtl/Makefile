@@ -32,7 +32,7 @@ clean:
 
 .PHONY: lint
 lint:
-	verilator --lint-only top.sv -DNO_VERSION -I $(CELLS_SIM) --top-module top --bbox-unsup lint.vlt --quiet-stats
+	verilator --lint-only top.sv -DNO_VERSION -I$(CELLS_SIM) --top-module top --bbox-unsup lint.vlt --quiet-stats
 
 .PHONY: sim
 sim: $(SIM)

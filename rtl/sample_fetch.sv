@@ -20,6 +20,7 @@ module sample_fetch
    output wire [23:1] biu_fetch_addr,
    output logic [2:0] biu_fetch_chan, // channel whose data is being fetched
    output logic [1:0] biu_fetch_mask, // U/L valid mask for fetch data
+   output logic biu_fetch_first,  // sample is start of new batch
    output logic biu_addr_req, // fetch address is ready for consumption
    // bus arbitration control
    output logic biu_master_req, // fetches required
@@ -179,6 +180,16 @@ module sample_fetch
                         .d(reloading),
                         .q(just_reloaded));
 
+  // ADPCM decoder state needs to reset for every new run of samples. We need
+  // to track this information here and send it up to the decoder with the
+  // samples data
+  logic fetch_first_set, fetch_first_clr;
+  dff new_batch_dff(.clk(clk10),
+                    .rst_n(rst10_n),
+                    .en(fetch_first_set | fetch_first_clr),
+                    .d(fetch_first_set & ~fetch_first_clr),
+                    .q(biu_fetch_first));
+
   always_comb begin
     next_fetch_state = fetch_state;
     chan_idx_clr = 1'b0;
@@ -190,6 +201,8 @@ module sample_fetch
     fetch_active_clr = 1'b0;
     fetch_new_set = 1'b0;
     fetch_new_clr = 1'b0;
+    fetch_first_set = 1'b0;
+    fetch_first_clr = 1'b0;
     fetch_irq_set = 1'b0;
     param_load = 1'b0;
     biu_addr_req = 1'b0;
@@ -200,6 +213,7 @@ module sample_fetch
         biu_master_req = |critical;
         chan_idx_clr = 1'b1;
         param_idx_clr = 1'b1;
+        fetch_first_clr = 1'b1;
         if(biu_master_ack) begin
           next_fetch_state = SCAN;
         end
@@ -222,6 +236,7 @@ module sample_fetch
         fetch_param_re = 1'b1;
         if(param_idx == 2'h0) begin
           fetch_param_re = 1'b0;
+          fetch_first_set = fetch_new[chan_idx];
           next_fetch_state = FETCH;
         end else begin
           // we need this to end at 0 so don't increment if transitioning
@@ -229,6 +244,8 @@ module sample_fetch
         end
       end
       FETCH: begin
+        // clear the new batch indicator as soon as we get a response
+        fetch_first_clr = biu_addr_ack;
         // send IRQ if loading from parameter memory
         if(just_reloaded) begin
           fetch_irq_set = 1'b1;
@@ -323,7 +340,6 @@ module sample_fetch
   // drop low byte for length 1 fetch from even address
   assign biu_fetch_mask[0] = !(fetch_addr[0] && len1);
 
-
   // param reg control
   wire [15:0] param_rdata;
   always_ff @(posedge clk10) begin
@@ -340,9 +356,6 @@ module sample_fetch
           2'h0: fetch_len[15:0] <= param_rdata[15:0];
         endcase
       end
-      // TODO: do we save resources with a single adder over 2 cycles?
-      // Seems unlikely given small inc/dec carry chains vs all the muxes
-      // required for the latter.
       if(biu_addr_ack) begin
         fetch_addr <= next_addr;
         fetch_len <= next_len;

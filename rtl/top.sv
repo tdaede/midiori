@@ -71,13 +71,18 @@ module top(input wire         clk24,
   logic [15:0] biu_data;
   logic biu_data_vld;
   logic [1:0] biu_data_mask;
+  logic biu_data_first;
   logic [23:1] biu_fetch_addr;
   logic [1:0] biu_fetch_mask;
+  logic biu_fetch_first;
   logic biu_addr_req;
   logic biu_addr_ack;
 
   // could be an LDS/UDS output latch if we wanted this
   logic [1:0] fetch_mask;
+
+  // sample word is part of new batch of fetches, needed for ADPCM decoder reset
+  logic fetch_first;
 
   wire [15:0] pcm_l;
   wire [15:0] pcm_r;
@@ -117,6 +122,9 @@ module top(input wire         clk24,
 
   // pulse for command valid, held until acceptance (may be implicit)
   logic write_pulse;
+  // okay unless we add waited reads
+  wire read_pulse = bus_fsm_state == SLAVE_READ;
+
   wire pcm8_mode;
   wire mercury_mode = ~pcm8_mode;
   // command encoding
@@ -143,7 +151,6 @@ module top(input wire         clk24,
         default:;
       endcase
     end else if(backend_cmd) begin
-      // TODO: frontend will go through this interface as well
       case(cmd_sel)
         3'h0: cmd_enc = `CMD_STEP;
         3'h1: cmd_enc = `CMD_VOL; // TODO: actually left
@@ -181,7 +188,9 @@ module top(input wire         clk24,
   wire [2:0] biu_fetch_chan;
   wire [7:0] fetch_active;
   wire [7:0] fetch_irq;
-  wire fetch_irq_ack;
+  // needs to happen on the same cycle as the read so we don't lose IRQs
+  wire fetch_irq_ack = read_pulse && pcm8_mode && reg_sel == 8'h83;
+
   // TODO: this really needs more than just DMA status
   wire [7:0] cmd_done = ~fetch_active;
   assign irq4_n = ~|fetch_irq;
@@ -202,6 +211,7 @@ module top(input wire         clk24,
                .biu_fetch_addr,
                .biu_fetch_chan,
                .biu_fetch_mask,
+               .biu_fetch_first,
                .biu_addr_req,
                .biu_master_req,
                .biu_master_ack,
@@ -217,6 +227,7 @@ module top(input wire         clk24,
               .cmd_enc,
               .cmd_data(biu_data),
               .cmd_mask(biu_data_mask),
+              .cmd_first(biu_data_first),
               .cmd_chan,
               .cmd_rdy(backend_cmd_rdy),
               .audio_l(pcm_l),
@@ -488,8 +499,6 @@ module top(input wire         clk24,
   assign xltr_oe_n = ramsel ? card_is_master :
                      midisel ? 1'b0 : maybe_xltr_oe_n;
 
-  // needs to be happen on the same cycle as the read so we don't lose IRQs
-  assign fetch_irq_ack = bus_fsm_state == SLAVE_READ && reg_sel == 8'h83;
   // TODO: this just sends the level 4 autovector because we don't expose VPA.
   // We may as well properly support vectored IRQs.
   wire [7:0] fetch_irq_vec = 8'h28;
@@ -504,9 +513,11 @@ module top(input wire         clk24,
       card_is_master  <= '0;
       addr_out        <= '0;
       fetch_mask      <= '0;
+      fetch_first     <= '0;
       biu_addr_ack    <= '0;
       biu_data_vld    <= '0;
       biu_data_mask   <= '0;
+      biu_data_first  <= '0;
       br_n            <= 1'b1;
       as_drv_n        <= 1'b1;
       bgack_drv_n     <= 1'b1;
@@ -633,6 +644,7 @@ module top(input wire         clk24,
             reg_sel <= {1'b0, biu_fetch_chan, 4'hC};
             addr_out <= biu_fetch_addr;
             fetch_mask <= biu_fetch_mask;
+            fetch_first <= biu_fetch_first;
             biu_data_vld <= 1'b0; // clear previous valid pulse
             bus_fsm_state <= MASTER_ADDRESS;
           end
@@ -645,13 +657,13 @@ module top(input wire         clk24,
         end
         MASTER_DATA: begin
           // wait for the slave to ACK the transfer
-          // once that's happened, give up the bus
           if(!dtack_n_sync) begin
             as_drv_n <= 1'b1;
             // latch the return data
             biu_data <= data_in;
             biu_data_vld <= 1'b1;
             biu_data_mask <= fetch_mask;
+            biu_data_first <= fetch_first;
             bus_fsm_state <= MASTER_ADDRESS_WAIT;
           end
         end

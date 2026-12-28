@@ -19,7 +19,7 @@ module sample_mix(input wire clk,
   assign sample_out = mix;
   assign done = seq[3];
   always_ff @(posedge clk) begin
-    if(~rst_n) begin
+    if(!rst_n) begin
       seq <= '1;
       mix <= '0;
     end else begin

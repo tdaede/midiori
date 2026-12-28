@@ -224,7 +224,7 @@ module mercury(input wire clk10,
   wire set_req = (stereo && divcnt == req0_set_time) || divcnt == req1_set_time;
   wire clr_req = (stereo && divcnt == req1_clr_time) || divcnt == req1_clr_time;
   always_ff @(posedge clk24) begin
-    if(~rst24_n) begin
+    if(!rst24_n) begin
       req <= 1'b0;
       pcs <= 1'b0;
     end else begin

@@ -13,6 +13,7 @@ module sample_fifo
    input wire [2:0] cmd_enc,
    input wire [15:0] cmd_data,
    input wire [1:0] cmd_mask, // only used for push
+   input wire cmd_first,      // only used for push
    input wire [2:0] cmd_chan, // only used for push and step
    output wire cmd_rdy,
    output wire [15:0] audio_l,
@@ -77,14 +78,15 @@ module sample_fifo
             .d(cmd_data),
             .q(cmd_data24));
 
-  // need the fetch mask too
+  // need the sideband info too... just pack 'em all in one flop, it won't hurt
   wire [1:0] cmd_mask24;
-  dff #(2)
-  mask24_ff(.clk(clk24),
+  wire cmd_first24;
+  dff #(3)
+  side24_ff(.clk(clk24),
             .rst_n(rst24_n),
             .en(cmd_vld_early24),
-            .d(cmd_mask),
-            .q(cmd_mask24));
+            .d({cmd_first, cmd_mask}),
+            .q({cmd_first24, cmd_mask24}));
 
   // Return status to BIU. It's okay if this takes a few cycles since we're
   // faster than the BIU can accept another command.
@@ -138,13 +140,14 @@ module sample_fifo
   // We need a few extra bits to encode the valid mask for each word.
   // There is probably a smarter way to do this but we have so much BRAM.
   // If only Lattice gave us a few extra bits in the BRAM...
-  wire [15:0] side_q;
-  wire [15:0] side_wdata = {14'd0, cmd_mask24};
-  wire [1:0] lane_mask = side_q[1:0];
+  wire [15:0] side_rdata;
+  wire [15:0] side_wdata = {13'd0, cmd_first24, cmd_mask24};
+  wire [1:0] lane_mask = side_rdata[1:0];
+  wire fetch_first = side_rdata[2];
   ram256x16 side_ram(.rclk(clk24),
                      .re(fifo_re),
                      .raddr({1'b0, slot_chan, rd_index[slot_chan]}),
-                     .rdata(side_q),
+                     .rdata(side_rdata),
                      .wclk(clk24),
                      .we(cmd_push24),
                      .waddr({1'b0, cmd_chan24, wr_index[cmd_chan24]}),
@@ -157,11 +160,23 @@ module sample_fifo
   assign fifo_clr = chan_stop;
 
   // channel wants to advance the sample pointers (FIFO and/or lane)
-  wire advance_sample;
+  wire sample_advance;
+
+  // need to track whether or not we've seen a sample before so we can
+  // track the "posedge" of the fetch_first flag
+  wire [7:0] first;
+  wire [7:0] first_set = fifo_pop | fifo_clr);
+  wire [7:0] first_clr =  ? chan_mask : '0;
+  dff first_dff(.clk(clk24),
+                .rst_n(rst24_n),
+                .en(first_set | first_clr),
+                .d(first_set & ~first_clr),
+                .q(first[i]));
+
 
   // storage needs per-channel write enable so we want a flop array
   wire [7:0] chan_mask = 8'h1 << slot_chan;
-  wire [7:0] chan_req = advance_sample ? chan_mask : '0;
+  wire [7:0] chan_req = sample_advance ? chan_mask : '0;
   wire solo = ^lane_mask;
   generate
     for(genvar i = 0; i < 8; i++) begin
@@ -175,7 +190,6 @@ module sample_fifo
                    .en(lane_update),
                    .d(next_lane),
                    .q(lane[i]));
-
     end
   endgenerate
 
@@ -308,7 +322,7 @@ module sample_fifo
   // we align the sample read so it's captured by the time volume is read out
   assign sample_read = slot_phase == 6'd0;
   assign sample_capture = slot_phase == 6'd1;
-  assign advance_sample = expired && slot_phase == 6'd2;
+  assign sample_advance = expired && slot_phase == 6'd2;
 
   // volume and mixing
   // clear when counter is about to wrap

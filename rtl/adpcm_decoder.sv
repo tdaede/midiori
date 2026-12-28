@@ -13,17 +13,17 @@ module adpcm_decoder(input wire clk24,
                      input wire [3:0] nybble,
                      input wire clear,
                      input wire start,
+                     input wire recall,
                      output logic [11:0] audio,
                      output logic valid,
                      output logic idle);
 
   // need to track clear signal for a cycle so it can make it past start
   logic clear_ff;
-
   // there aren't really useful names for these states so just use a counter
   logic [3:0] count;
   // sequencer-driven control signals
-  wire rw_chan_step = count[0];
+  wire rw_chan_step = count[0] && count != 4'hD;
   wire read_step_tbl = count == 4'h2;
   wire neg = count == 4'h8;
   wire add_last = count == 4'h9;
@@ -50,9 +50,10 @@ module adpcm_decoder(input wire clk24,
                       .waddr,
                       .wdata);
 
+  logic [2:0] chan;
   assign raddr = read_step_tbl ? {2'h0, rdata[5:0]} :
-                 force_zero ? 8'd49 : {4'h8, chan_idx, rw_chan_step};
-  assign waddr = {4'h8, chan_idx, rw_chan_step};
+                 force_zero ? 8'd49 : {4'h8, chan, rw_chan_step};
+  assign waddr = {4'h8, chan, rw_chan_step};
   assign wdata = rw_chan_step ? {10'h0, step_idx} : {4'h0, last};
   assign audio = last;
   // output is valid earlier than we actually finish
@@ -90,7 +91,7 @@ module adpcm_decoder(input wire clk24,
     if(!rst24_n) begin
       count <= '1;
     end else begin
-      // don't care about count being asserted mid-sequence
+      // don't care about start being asserted mid-sequence
       case(count)
         4'h0: begin
           // BRAM last read
@@ -141,6 +142,12 @@ module adpcm_decoder(input wire clk24,
         4'hC: begin
           // write sample value to BRAM
         end
+        4'hD: begin
+          // read last sample value from BRAM
+        end
+        4'hE: begin
+          last <= rdata[11:0];
+        end
         default: ; // keep lint happy
       endcase
 
@@ -149,6 +156,9 @@ module adpcm_decoder(input wire clk24,
         count <= '0;
         acc <= '0;
         code <= nybble[3:0];
+        chan <= chan_idx;
+      end else if (recall) begin
+        count <= 4'hD;
       end else if(count == 4'hC) begin
         count <= '1;
       end else if(count != '1) begin

@@ -33,7 +33,7 @@ module midi_fifo
   assign empty = idx_match & ~rolled_over;
 
   always @(posedge clk) begin
-    if(~rst_n) begin
+    if(!rst_n) begin
       rptr <= '0;
       wptr <= '0;
     end else begin

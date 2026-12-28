@@ -33,7 +33,7 @@ module psram_ctrl(input wire          clk10,
   // latching
   logic ce_inhib;
   always_ff @(posedge clk10) begin
-    if(~rst10_n) begin
+    if(!rst10_n) begin
       ce_inhib <= 1'b0;
     end else begin
       if(ramsel & ~rw & ~(lds_n & uds_n)) ce_inhib <= 1'b1;
