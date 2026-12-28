@@ -60,6 +60,7 @@ $(BIN): $(ASC) | $(BUILDDIR)
 .PHONY: $(SIM)
 $(SIM): $(TB) | $(BUILDDIR)
 	CELLS_SIM=$(CELLS_SIM) iverilog -g2012 -gassertions -DNO_VERSION -f $(TB) -o $@
+	$(SIM) -fst
 
 $(BUILDDIR):
 	mkdir -p $@

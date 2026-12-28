@@ -192,7 +192,7 @@ module sample_fifo
   // 3=OKI ADPCM
   wire [7:0] fmt_adpcm = {8{fmt == 2'd3}};
   wire [7:0] fmt_8bit = {8{~fmt[0]}};
-  wire [7:0] fmt_16bit = {8{fmt == 2'd3}};
+  wire [7:0] fmt_16bit = {8{fmt == 2'd1}};
 
   logic [1:0] max_lane;
   always_comb begin
@@ -329,8 +329,7 @@ module sample_fifo
   end
 
   wire [7:0] sam8b = low_sel ? fifo_q[7:0] : fifo_q[15:8];
-  wire [15:0] sample_raw = !fmt_16bit[slot_chan] ? {sam8b, 8'h00} : fifo_q;
-  wire [15:0] sample_unlatched = empty_read ? '0 : sample_raw;
+  wire [15:0] sample_raw = fmt_16bit[slot_chan] ? fifo_q : {sam8b, 8'h00};
 
   wire sample_capture;
   wire adpcm_done;
@@ -338,7 +337,7 @@ module sample_fifo
   wire sample_dff_en = need_adpcm_decode ? adpcm_done : sample_capture;
 
   // decode ADPCM samples. These will end up back in the sample buffer.
-  wire [3:0] adpcm_nybble = cur_lane[0] ? sam8b[3:0] : sam8b[7:4];
+  wire [3:0] adpcm_nybble = cur_lane[0] ? sam8b[7:4] : sam8b[3:0];
   wire decode_start = sample_capture & need_adpcm_decode;
   wire [11:0] adpcm_word;
   adpcm_decoder adpcm_decoder(.clk24,
@@ -351,7 +350,10 @@ module sample_fifo
                               .audio(adpcm_word),
                               .valid(adpcm_done),
                               .idle());
-  wire [15:0] adpcm_ext = {{4{adpcm_word[11]}}, adpcm_word};
+  wire [15:0] adpcm_ext = {adpcm_word[11], adpcm_word, 3'h0};
+  wire [15:0] sample_unlatched = empty_read ? '0 :
+              fmt_adpcm[slot_chan] ? adpcm_ext : sample_raw;
+
   wire [15:0] sample;
   dff #(16) sample_dff(.clk(clk24),
                        .rst_n(rst24_n),

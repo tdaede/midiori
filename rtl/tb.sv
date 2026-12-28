@@ -71,6 +71,10 @@ module tb;
 
   localparam logic [23:0] BASE_ADDR = 24'hECC000;
 
+  logic [7:0] samples[319424];
+
+  logic [15:0] out_buf;
+
   task read_mem(input logic [23:1] addr, output logic [15:0] data);
     assert(tb_master);
     tb_addr    = addr;
@@ -97,7 +101,7 @@ module tb;
     tb_lds_n   = '0;
     tb_uds_n   = '0;
     tb_as_n    = '0;
-    @(negedge dtack_n);
+    @(negedge dtack_n) #0;
     tb_addr    = 'z;
     tb_as_n    = 'z;
     tb_rw      = 'z;
@@ -116,13 +120,13 @@ module tb;
     tb_lds_n   = '0;
     tb_uds_n   = '0;
     tb_as_n    = '0;
-    @(negedge dtack_n);
-    @(posedge clk10);
+    @(negedge dtack_n) #0;
+    @(posedge clk10) #0;
     tb_as_n    = 1'bz;
     tb_rw      = 1'bz;
     tb_lds_n   = 1'bz;
     tb_uds_n   = 1'bz;
-    @(posedge dtack_n);
+    @(posedge dtack_n) #0;
   endtask // write_reg
 
   task write_reg_l(input logic [7:0] reg_num, input logic [7:0] data);
@@ -159,41 +163,47 @@ module tb;
   endtask
 
   function automatic logic [15:0] memfunc(input logic [23:1] ab);
-    logic [7:0] hi = {ab[7:1], 1'b0};
-    logic [7:0] lo = {ab[7:1], 1'b1};
-    return {hi, lo};
+    //logic [7:0] hi = {ab[7:1], 1'b0};
+    //logic [7:0] lo = {ab[7:1], 1'b1};
+    //return {hi, lo};
+    return {samples[{ab, 1'b0}], samples[{ab, 1'b1}]};
   endfunction
-
-  task tb_slave_access();
-    assert(!tb_master);
-    assert(!as_n);
-    assert(rw); // only read supported for now
-    tb_data = memfunc(ab);
-    tb_dtack_n = '0;
-    @(posedge as_n);
-    tb_dtack_n = '1;
-  endtask
 
   assign iddir = ~rw;
 
   top top(.*);
 
+  bus_arb bus_arb(.clk(clk10),
+                  .rst_n(exreset_n),
+                  .as_n,
+                  .dtack_n,
+                  .br_n,
+                  .bgack_n,
+                  .bg_n);
+
+  assign tb_master = bgack_n;
+
+  always_ff @(posedge clk10) begin
+    tb_dtack_n <= 1'b1;
+    if(!tb_master && !as_n) begin
+      tb_data <= memfunc(ab);
+      tb_dtack_n <= 1'b0;
+    end
+  end
+
   logic [15:0] rd_tmp;
   initial begin
     $dumpfile("dump.fst");
     $dumpvars(0, tb);
+    $readmemh("oki/bos.hex", samples);
     clk10     = '0;
     clk24     = '0;
     exreset_n = '0;
 
-    tb_master = '1;
     tb_as_n   = 'z;
     tb_lds_n  = 'z;
     tb_uds_n  = 'z;
     tb_rw     = 'z;
-    tb_dtack_n = 'z;
-
-    bg_n      = '1;
 
     iack2_n   = '1;
     iack4_n   = '1;
@@ -202,9 +212,11 @@ module tb;
     repeat (32) @(posedge clk10);
     exreset_n = 1'b1;
     repeat (32) @(posedge clk10);
+    /*
     write_reg_l(8'h48, 8'h90);
     repeat (32) @(posedge clk10);
-    /*
+     */
+    write_reg(8'hC2, 16'h0001); // enable native mode
     repeat (32) @(posedge clk10);
     write_reg(8'h82, 16'h0001); // disable DMA
     repeat (32) @(posedge clk10);
@@ -212,9 +224,9 @@ module tb;
     repeat (32) @(posedge clk10);
     write_reg(8'h82, 16'h0000); // enable DMA
     repeat (32) @(posedge clk10);
-    write_reg(8'h00, 16'h0020); // addr hi
+    write_reg(8'h00, 16'h0000); // addr hi
     repeat (32) @(posedge clk10);
-    write_reg(8'h01, 16'h0000); // addr lo
+    write_reg(8'h01, 16'h0300); // addr lo
     repeat (32) @(posedge clk10);
     write_reg(8'h02, 16'h0000); // len hi
     repeat (32) @(posedge clk10);
@@ -222,11 +234,12 @@ module tb;
     repeat (32) @(posedge clk10);
     write_reg(8'h08, 16'h5554); // period
     repeat (32) @(posedge clk10);
-    write_reg(8'h09, 9'h080); // volume
+    write_reg(8'h09, 16'h0100); // volume
     repeat (32) @(posedge clk10);
+    write_reg(8'h0B, 16'h0003); // format
+    repeat (32) @(posedge clk10);
+    /*
     write_reg(8'hC0, 16'h009F); // SPI
-    repeat (32) @(posedge clk10);
-    write_reg(8'hC0, 16'h0000);
     repeat (32) @(posedge clk10);
     write_reg(8'hC0, 16'h0000);
     repeat (32) @(posedge clk10);
@@ -234,45 +247,24 @@ module tb;
     repeat (32) @(posedge clk10);
     write_reg(8'hC0, 16'h8000);
     repeat (32) @(posedge clk10);
-    // write_reg(8'h0B, 16'h0000); // format
-    // repeat (32) @(posedge clk10);
-    write_reg(8'h81, 16'h0001); // start
      */
+    write_reg(8'h81, 16'h0001); // start
     repeat (32) @(posedge clk10);
     for(int i = 0; i < 40000; i++) begin
-      // bus arbitration
-      if(tb_master) begin
-        if(!br_n) begin
-          bg_n = 1'b0;
-          tb_master = 1'b0;
-          @(negedge bgack_n);
-          @(posedge clk10);
-          bg_n = 1'b1;
-        end
-      end else begin
-        if(bgack_n) begin
-          tb_master = 1'b1;
-          @(posedge clk10);
-        end
-      end
-      if(!tb_master) begin
-        if(!as_n) begin
-          tb_slave_access();
-          @(posedge as_n);
-        end else begin
-          @(posedge clk10);
-        end
-      end else begin
-        //read_mem(23'h100000, rd_tmp);
-        //repeat (32) @(posedge clk10);
-        write_reg(8'h82, 16'h0001); // DMAINH
-        repeat (32) @(posedge clk10);
-        write_reg(8'h82, 16'h0000); // DMAINH
-        repeat (32) @(posedge clk10);
-        //read_reg(4'h2, rd_tmp);
-        //if(rd_tmp & 1) $finish;
-        @(posedge clk10);
-      end
+      /*
+       if(tb_master) begin
+       //read_mem(23'h100000, rd_tmp);
+       //repeat (32) @(posedge clk10);
+       write_reg(8'h82, 16'h0001); // DMAINH
+       repeat (32) @(posedge clk10) #0;
+       write_reg(8'h82, 16'h0000); // DMAINH
+       repeat (32) @(posedge clk10);
+       //read_reg(4'h2, rd_tmp);
+       //if(rd_tmp & 1) $finish;
+       @(posedge clk10) #0;
+       end
+       */
+      @(posedge clk10) #0;
     end
     $finish;
   end
@@ -294,5 +286,27 @@ module tb;
   end
 
 endmodule
+
+module bus_arb(input wire clk,
+               input wire rst_n,
+               input wire as_n,
+               input wire dtack_n,
+               input wire br_n,
+               input wire bgack_n,
+               output logic bg_n);
+  wire txn_active = !as_n || !dtack_n;
+  always_ff @(posedge clk) begin
+    if(!rst_n) begin
+      bg_n <= 1'b1;
+    end else begin
+      if(br_n) begin
+        bg_n <= 1'b1;
+      end else if(!txn_active && !br_n && bgack_n) begin
+        bg_n <= 1'b0;
+      end
+    end
+  end
+endmodule
+
 
 `default_nettype wire
