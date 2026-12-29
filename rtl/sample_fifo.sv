@@ -57,7 +57,8 @@ module sample_fifo
   wire cmd_play24 = cmd_pend24 && cmd_enc24 == `CMD_PLAY;
   wire cmd_step24 = cmd_pend24 && cmd_enc24 == `CMD_STEP;
   wire cmd_form24 = cmd_pend24 && cmd_enc24 == `CMD_FORM;
-  wire cmd_vol24  = cmd_pend24 && cmd_enc24 == `CMD_VOL;
+  wire cmd_voll24  = cmd_pend24 && cmd_enc24 == `CMD_VOLL;
+  wire cmd_volr24  = cmd_pend24 && cmd_enc24 == `CMD_VOLR;
 
   // same note as above but for command channel index
   wire [2:0] cmd_chan24;
@@ -178,21 +179,31 @@ module sample_fifo
   wire [7:0] chan_req = sample_advance ? chan_mask : '0;
   wire solo = ^byte_mask;
 
-  // TODO: should not be global
-  wire [1:0] fmt;
-  dff #(2) fmt_dff(.clk(clk24),
-                   .rst_n(rst24_n),
-                   .en(cmd_form24),
-                   .d(cmd_data24[1:0]),
-                   .q(fmt));
-  // TODO: use same encodings as PCM8 driver
+  // With changes to the sequencing of the output stage, it should be possible
+  // to store this in a BRAM and avoid the per-channel flops
   // 0=signed 8-bit PCM
   // 1=signed 16-bit PCM
   // 2=unsigned 8-bit PCM (WAV playback)
   // 3=OKI ADPCM
-  wire [7:0] fmt_adpcm = {8{fmt == 2'd3}};
-  wire [7:0] fmt_8bit = {8{~fmt[0]}};
-  wire [7:0] fmt_16bit = {8{fmt == 2'd1}};
+  wire [7:0] fmt_adpcm;
+  wire [7:0] fmt_8bit;
+  wire [7:0] fmt_16bit;
+  wire [7:0] fmt_unsigned;
+  generate
+    for(genvar i = 0; i < 8; i++) begin
+      wire [1:0] fmt;
+      wire fmt_en = cmd_form24 && cmd_chan == i;
+      dff #(2) fmt_dff(.clk(clk24),
+                       .rst_n(rst24_n),
+                       .en(fmt_en),
+                       .d(cmd_data24[1:0]),
+                       .q(fmt));
+      assign fmt_adpcm[i] = fmt == 2'd3;
+      assign fmt_8bit[i] = ~fmt[0];
+      assign fmt_16bit[i] = fmt == 2'd1;
+      assign fmt_unsigned[i] = fmt == 2'd2;
+    end
+  endgenerate
 
   logic [1:0] max_lane;
   always_comb begin
@@ -329,7 +340,8 @@ module sample_fifo
   end
 
   wire [7:0] sam8b = low_sel ? fifo_q[7:0] : fifo_q[15:8];
-  wire [15:0] sample_raw = fmt_16bit[slot_chan] ? fifo_q : {sam8b, 8'h00};
+  wire [7:0] sam8b_sgn = {(fmt_unsigned[slot_chan] ^ sam8b[7]), sam8b[6:0]};
+  wire [15:0] sample_raw = fmt_16bit[slot_chan] ? fifo_q : {sam8b_sgn, 8'h00};
 
   wire sample_capture;
   wire adpcm_done;
@@ -362,10 +374,10 @@ module sample_fifo
                        .q(sample));
 
   // host can write to parameter RAM
-  // First 3 cycles are needed for internal functions so we wait until after.
+  // First 4 cycles are needed for internal functions so we wait until after.
   // The first cycle does not perform a write, but blocking it avoids the
-  // chance of a read address collision. Blocking fourth makes logic smaller.
-  wire param_write_cmd = cmd_step24 | cmd_vol24;
+  // chance of a read address collision.
+  wire param_write_cmd = cmd_step24 | cmd_voll24 | cmd_volr24;
   wire host_write_en = param_write_cmd && slot_phase >= 6'd4;
   wire count_write_en = slot_phase == 6'd2;
   wire param_we = host_write_en | count_write_en;
@@ -373,7 +385,8 @@ module sample_fifo
   // TODO: enum + case?
   // 1 cycle in clk24
   assign cmd_ack24 = ((cmd_step24 & host_write_en) |
-                      (cmd_vol24 & host_write_en) |
+                      (cmd_voll24 & host_write_en) |
+                      (cmd_volr24 & host_write_en) |
                       cmd_push24 |
                       cmd_stop24 |
                       cmd_play24 |
@@ -387,10 +400,10 @@ module sample_fifo
 
   wire [2:0] param_wchan = host_write_en ? cmd_chan24 : slot_chan;
   // self-write always hits slot 1 (count)
-  // host can write step or vol but not count
+  // host can write step or voll/volr but not count
   // TODO: FIFO clear should reset phase; count should not run until
   // valid data is present in the FIFO
-  wire [1:0] param_widx = host_write_en ? {~cmd_step24, 1'b0} : 2'd1;
+  wire [1:0] param_widx = host_write_en ? {~cmd_step24, cmd_volr24} : 2'd1;
   wire [7:0] param_waddr = {3'd0, param_wchan, param_widx};
 
   wire [15:0] param_rdata;
@@ -432,41 +445,55 @@ module sample_fifo
 
   // volume and mixing
 
-
-  // volume read address on 2 -> data valid on 3
-  wire latch_vol = slot_phase == 6'd3;
-  wire [8:0] vol;
-  dff #(9) vol_dff(.clk(clk24),
+  wire latch_voll = slot_phase == 6'd3;
+  wire latch_volr = slot_phase == 6'd4;
+  wire [8:0] voll, volr;
+  dff #(9) voll_dff(.clk(clk24),
                    .rst_n(rst24_n),
-                   .en(latch_vol),
-                   .d(param_rdata[8:0]),
-                   .q(vol));
+                    .en(latch_voll),
+                    .d(param_rdata[8:0]),
+                    .q(voll));
+  dff #(9) volr_dff(.clk(clk24),
+                    .rst_n(rst24_n),
+                    .en(latch_volr),
+                    .d(param_rdata[8:0]),
+                    .q(volr));
 
   // clear when counter is about to wrap
   wire mix_clr = slot_count == '1;
   wire mix_start = slot_phase == 6'h10; // need to wait for ADPCM decode
-  wire mix_done; // TODO: not currently used, is this actually useful?
-  wire [15:0] mix;
-  sample_mix sample_mix(.clk(clk24),
+  // TODO: wasteful, can reuse multiplier between L/R
+  // That said, it is a shift/add multiplier so not that large...
+  wire [15:0] mixl, mixr;
+  sample_mix sample_mixl(.clk(clk24),
+                         .rst_n(rst24_n),
+                         .clr(mix_clr),
+                         .start(mix_start),
+                         .sample_in(sample),
+                         .volume(voll),
+                         .sample_out(mixl),
+                         .done());
+  sample_mix sample_mixr(.clk(clk24),
                         .rst_n(rst24_n),
                         .clr(mix_clr),
                         .start(mix_start),
                         .sample_in(sample),
-                        .volume(vol),
-                        .sample_out(mix),
-                        .done(mix_done));
+                        .volume(volr),
+                        .sample_out(mixr),
+                        .done());
 
   // TODO: we can avoid the need for this staging flop if we synchronize the
   // I2S output stage with our audio generation
-  wire [15:0] audio_out;
-  dff #(16) audio_out_dff(.clk(clk24),
-                          .rst_n(rst24_n),
-                          .en(mix_clr),
-                          .d(mix),
-                          .q(audio_out));
-  // TODO: stereo
-  assign audio_l = audio_out;
-  assign audio_r = audio_out;
+  dff #(16) audio_l_dff(.clk(clk24),
+                        .rst_n(rst24_n),
+                        .en(mix_clr),
+                        .d(mixl),
+                        .q(audio_l));
+  dff #(16) audio_r_dff(.clk(clk24),
+                        .rst_n(rst24_n),
+                        .en(mix_clr),
+                        .d(mixr),
+                        .q(audio_r));
 endmodule
 
 `default_nettype wire

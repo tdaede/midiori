@@ -2,6 +2,7 @@
 	.include iocscall.mac
 	.include vector.mac
 	.include midiori.inc
+	.include pcm8pp.inc
 
 CRLF	reg	$0D,$0A
 
@@ -32,6 +33,7 @@ trap2_handler:
 	bge	trap2_err
 	lea	(MIDIORI_CTRL),a2
 	lea	(MIDIORI_CHAN),a3
+	lea	PCM8_CHANS(pc),a4
 	; if it's a length query, don't stop audio
 	tst.l	d2
 	; TODO: implement length query
@@ -41,27 +43,105 @@ trap2_handler:
 	lsl.w	d6,d0
 	move.w	d0,CTRL_STOP(a2)
 	; convert channel count to register bank offset
+	move.w	d6,d5
 	lsl.w	#CHAN_REGS_SHIFT,d6
 	lea	(a3,d6.w),a3
 	; if length was 0, we're done
 	tst.l	d2
-	beq	1f
+	beq	chan_done
+	; get channel data pointer
+	add.w	d5,d5
+	add.w	d5,d5
+	lea	(a4,d5.w),a4
+	; update channel state
 	move.l	a1,CHAN_PTR(a3)
 	move.l	d2,CHAN_LEN(a3)
-	; TODO: panning
-	lsr.w	#8,d1
-	; TODO: freq
-	;lea	adpcm_freq(pc),a4
+	; check if we're reading volume from old or new value
+	move.w	d1,d2
+	swap	d1
+	tst.w	d1
+	bpl	1f
+	; if panning didn't change either, skip
+	tst.b	d2
+	bmi	skip_vol
+	moveq.l	#0,d1
+	move.b	PCM8_VOL(a4),d1
+1:	move.b	d1,PCM8_VOL(a4)
+	add.w	d1,d1
+	move.w	vol_tbl(pc, d1.w),d1
+	tst.b	d2
+	bpl	1f
+	move.b	PCM8_PAN(a4),d2
+1:	move.b	d2,PCM8_PAN(a4)
+	btst.l	#0,d2
+	sne.b	d3
+	ext.w	d3
+	and.w	d1,d3
+	move.w	d3,CHAN_VOLL(a3)
+	btst.l	#1,d2
+	sne.b	d3
+	ext.w	d3
+	and.w	d1,d3
+	move.w	d1,CHAN_VOLR(a3)
+skip_vol:
+	lsr.w	#8,d2
+	tst.b	d2
+	bpl	1f
+	move.b	PCM8_FORM(a4),d2
+1:	move.b	d2,PCM8_FORM(a4)
+	cmp.b	#5,d2
+	blo	chan_adpcm
+	beq	chan_16bit
+	cmp.b	#6,d2
+	; TODO: support more formats
+	bne	chan_done
+chan_8bit:
+	; 8-bit PCM@15.625KHz
+	move.w	#$0,CHAN_FORM(a3)
 	move.w	#$5354,CHAN_STEP(a3)
-	; TODO: volume
-	move.w	#$0040,CHAN_VOLL(a3)
-	;move.w	#$0040,CHAN_VOLR(a3)
+	bra	chan_start
+chan_16bit:
+	; 16-bit PCM@15.625KHz
+	move.w	#$1,CHAN_FORM(a3)
+	move.w	#$5354,CHAN_STEP(a3)
+	bra	chan_start
+chan_adpcm:
+	move.w	#$3,CHAN_FORM(a3)
+	add.w	d2,d2
+	move.w	adpcm_step_tbl(pc, d2.w),CHAN_STEP(a3)
+chan_start:
 	; start playback
 	move.w	d0,CTRL_START(a2)
-1:	moveq.l	#$0,d0
+chan_done:
+	moveq.l	#$0,d0
 trap2_exit:
 	movem.l	(sp)+,d1-d7/a0-a6
 	rte
+	; TODO: I think this is actually logarithmic
+vol_tbl:
+	dc.w    $000
+	dc.w    $011
+	dc.w    $022
+	dc.w    $033
+	dc.w    $044
+	dc.w    $055
+	dc.w    $066
+	dc.w    $077
+	dc.w    $089
+	dc.w    $09A
+	dc.w    $0AB
+	dc.w    $0BC
+	dc.w    $0CD
+	dc.w    $0DE
+	dc.w    $0EF
+	dc.w    $100
+adpcm_step_tbl:
+	dc.w	$14D4 ;  3.9062KHz
+	dc.w	$1BC6 ;	 5.2080KHz
+	dc.w	$29AA ;  7.8125KHz
+	dc.w	$378D ; 10.4167KHz
+	dc.w	$5354 ; 15.6250KHz
+
 hicmd:	; anything >= $0100
 	cmp.w	#-1,d0
 	beq	trap2_remove
@@ -106,18 +186,14 @@ trap2_stop:
 	move.w	#$00FF,(MIDIORI_CTRL+CTRL_STOP)
 	moveq.l	#0,d0
 	bra	trap2_exit
-
 	; TODO: everyone seems to do this, but it's a giant use-after-free???
 remove:
-	moveq.l	#0,d0
 	IRQOFF
 	move.w	#$00FF,(MIDIORI_CTRL+CTRL_STOP)
 	move.l	(old_irq4),(LEVEL4_VEC*4).w
 	IRQON
-	; TODO: super hack for PCM format
-	move.w	d0,(MIDIORI_CHAN+CHAN_FORM)
 	; revert back to Mercury compatibility mode
-	move.w	d0,(MIDIORI_META+META_PCMMODE)
+	move.w	#0,(MIDIORI_META+META_PCMMODE)
 	lea	(TRAP2_VEC*4).w,a1
 	move.l	(a1),a0
 	move.l	(old_trap2),(a1)
@@ -134,7 +210,7 @@ irq4_handler:
 	moveq.l	#1,d4
 	; TODO: would be nice to do without masking IRQs for this long
 	move.w	sr,d2
-	ori.w	#$0700,sr
+	IRQOFF
 	; get pending mask, ACK IRQ
 	move.w	CTRL_IACK(a0),d1
 	bra	3f
@@ -146,10 +222,19 @@ irq4_handler:
 2:	lea	CHAN_REGS_SIZE(a1),a1
 3:	lsr.w	#1,d1
 	bcs	1b
-	beq	4f
-	bra	2b
+	bne	2b
 4:	movem.l	(sp)+,d0-d7/a0-a6
 	rte
+
+PCM8_CHANS:
+chan0:	.dc.l	$00080403
+chan1:	.dc.l	$00080403
+chan2:	.dc.l	$00080403
+chan3:	.dc.l	$00080403
+chan4:	.dc.l	$00080403
+chan5:	.dc.l	$00080403
+chan6:	.dc.l	$00080403
+chan7:	.dc.l	$00080403
 
 old_trap2:
 	ds.l	1
@@ -157,8 +242,6 @@ old_irq4:
 	ds.l	1
 lock_flag:
 	dc.b	0
-remove_string:
-	dc.b	'PCM8++ for Midiori is no longer resident',CRLF,0
 resident_end:
 
 	.even
@@ -327,12 +410,14 @@ install:
 	IRQOFF
 	move.l	(a0),old_irq4
 	move.l	#irq4_handler,(a0)
+	; ensure Mercury DMA is disabled
+	moveq.l	#0,d0
+	move.w	d0,(MIDIORI_META+META_PCMMODE)
+	move.b	d0,($ECC090)
+	; now we can enable native mode
 	move.w	#1,(MIDIORI_META+META_PCMMODE)
 	move.w	#$00FF,(MIDIORI_CTRL+CTRL_STOP)
 	IRQON
-	; TODO: super hack for PCM format
-	move.w	#$0003,(MIDIORI_CHAN+CHAN_FORM)
-
 	rts
 
 	.bss

@@ -59,10 +59,15 @@ bssloop:
 	; disable all channels
 	move.w	#$00FF,$100(a6)
 	; clear volume
-	move.w	d0,$12(a6)
-	move.w	d0,$32(a6)
-	move.w	d0,$52(a6)
-	move.w	d0,$72(a6)
+	move.l	d0,$12(a6)
+	move.l	d0,$32(a6)
+	move.l	d0,$52(a6)
+	move.l	d0,$72(a6)
+	; set format to 8-bit signed PCM
+	move.w	d0,$16(a6)
+	move.w	d0,$36(a6)
+	move.w	d0,$56(a6)
+	move.w	d0,$76(a6)
 	; IOCS _OPMINTST(timer_handler)
 	lea	timer_handler(pc),a1
 	moveq.l	#$6a,d0

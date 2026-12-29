@@ -153,8 +153,8 @@ module top(input wire         clk24,
     end else if(backend_cmd) begin
       case(cmd_sel)
         3'h0: cmd_enc = `CMD_STEP;
-        3'h1: cmd_enc = `CMD_VOL; // TODO: actually left
-        3'h2: ; // TODO: actually right
+        3'h1: cmd_enc = `CMD_VOLL;
+        3'h2: cmd_enc = `CMD_VOLR;
         3'h3: cmd_enc = `CMD_FORM;
         3'h4: cmd_enc = `CMD_PUSH;
         default:; // unused

@@ -241,17 +241,20 @@ CUSTOM		equ	CARD_BASE
 ;INTREQ		equ	$09c
 AUD0LC		equ	$000
 AUD0LEN		equ	$004
-AUD0VOL		equ	$012
+AUD0VOLL	equ	$012
+AUD0VOLR	equ	$014
 AUD1LC		equ	$020
 AUD1LEN		equ	$024
-AUD1VOL		equ	$032
+AUD1VOLL	equ	$032
+AUD1VOLR	equ	$034
 AUD2LC		equ	$040
 AUD2LEN		equ	$044
-AUD2VOL		equ	$052
+AUD2VOLL	equ	$052
+AUD2VOLR	equ	$054
 AUD3LC		equ	$060
 AUD3LEN		equ	$064
-AUD3VOL		equ	$072
-
+AUD3VOLL	equ	$072
+AUD3VOLR	equ	$074
 
 PCMDIS		equ	$100
 PCMENA		equ	$102
@@ -263,7 +266,8 @@ AUDLC		equ	$0
 AUDLEN		equ	$4
 ;AUDPER		equ	$6
 AUDSTEP		equ	$10
-AUDVOL		equ	$12
+AUDVOLL		equ	$12
+AUDVOLR		equ	$14
 
 ; CIA registers
 ;CIAA		equ	$bfe001
@@ -437,8 +441,7 @@ repinc:
 reptest:
 	lsr.w	#1,d1
 	bcs.s	dorep
-	beq.s	irqdone
-	bra.s	repinc
+	bne.s	repinc
 	; end new
 
 	.else	; !MINIMAL
@@ -623,10 +626,10 @@ _mt_end:
 	bsr	resetch
 	.endif
 	moveq.l	#0,d0
-	move.w	d0,AUD0VOL(a6)
-	move.w	d0,AUD1VOL(a6)
-	move.w	d0,AUD2VOL(a6)
-	move.w	d0,AUD3VOL(a6)
+	move.l	d0,AUD0VOLL(a6)
+	move.l	d0,AUD1VOLL(a6)
+	move.l	d0,AUD2VOLL(a6)
+	move.l	d0,AUD3VOLL(a6)
 	ENABLE
 	rts
 
@@ -1725,7 +1728,8 @@ set_len_start:
 	move.b	(a0,d1.w),d1
 	and.b	n_enable(a2),d1
 	.endif
-	move.w	d1,AUDVOL(a5)
+	move.w	d1,AUDVOLL(a5)
+	move.w	d1,AUDVOLR(a5)
 
 	; remember if sample is looped
 	; @@@ FIXME: also need to check if n_loopstart equals n_start
@@ -2254,7 +2258,8 @@ mt_tremolo:
 	move.b	(a0,d0.w),d0
 	and.b	n_enable(a2),d0
 	.endif
-	move.w	d0,AUDVOL(a5)
+	move.w	d0,AUDVOLL(a5)
+	move.w	d0,AUDVOLR(a5)
 	.ifdef	VOL0_UNLOOPS
 	bne	12f
 	move.b	d7,n_looped(a2)
@@ -2305,7 +2310,8 @@ set_vol:
 	move.b	(a0,d0.w),d0
 	and.b	n_enable(a2),d0
 	.endif
-	move.w	d0,AUDVOL(a5)
+	move.w	d0,AUDVOLL(a5)
+	move.w	d0,AUDVOLR(a5)
 	.ifdef	VOL0_UNLOOPS
 	bne	1f
 	move.b	d7,n_looped(a2)
@@ -2610,7 +2616,8 @@ mt_notecut:
 	cmp.b	mt_Counter(a4),d0
 	bne	1f
 	move.w	d7,n_volume(a2)
-	move.w	d7,AUDVOL(a5)
+	move.w	d7,AUDVOLL(a5)
+	move.w	d7,AUDVOLR(a5)
 	.ifdef	VOL0_UNLOOPS
 	move.b	d7,n_looped(a2)
 	.endif
