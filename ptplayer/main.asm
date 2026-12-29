@@ -69,7 +69,7 @@ bssloop:
 	trap	#$F
 	tst.l	d0
 	bne	done ; installation failed
-	; IOCS _B_INTVCS($28, card_handler)
+	; IOCS _B_INTVCS($1C, card_handler)
 	moveq.l	#$1C,d1
 	lea	card_handler(pc),a1
 	moveq.l	#$80,d0
@@ -107,8 +107,8 @@ bssloop:
 	move.w	#$00FF,$100(a6)
 	; disable OPM timer
 	jsr	dis_opm_timerb
-	; IOCS _OPMINTST($28, old_int4)
-	moveq.l	#$28,d1
+	; IOCS _OPMINTST($1C, old_int4)
+	moveq.l	#$1C,d1
 	move.l	old_int4,a1
 	moveq.l	#$80,d0
 	trap	#$F

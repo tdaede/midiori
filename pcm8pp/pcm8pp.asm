@@ -1,6 +1,7 @@
 	.include doscall.mac
 	.include iocscall.mac
 	.include vector.mac
+	.include midiori.inc
 
 CRLF	reg	$0D,$0A
 
@@ -29,8 +30,8 @@ trap2_handler:
 	and.w	#$000F,d6
 	cmp.w	#$0008,d6
 	bge	trap2_err
-	lea	($ECC100),a2
-	lea	($ECC000),a3
+	lea	(MIDIORI_CTRL),a2
+	lea	(MIDIORI_CHAN),a3
 	; if it's a length query, don't stop audio
 	tst.l	d2
 	; TODO: implement length query
@@ -38,24 +39,25 @@ trap2_handler:
 	; stop the channel
 	moveq.l	#1,d0
 	lsl.w	d6,d0
-	move.w	d0,(a2)
+	move.w	d0,CTRL_STOP(a2)
 	; convert channel count to register bank offset
-	lsl.w	#$5,d6
+	lsl.w	#CHAN_REGS_SHIFT,d6
 	lea	(a3,d6.w),a3
 	; if length was 0, we're done
 	tst.l	d2
 	beq	1f
-	move.l	a1,(a3)
-	move.l	d2,4(a3)
+	move.l	a1,CHAN_PTR(a3)
+	move.l	d2,CHAN_LEN(a3)
 	; TODO: panning
 	lsr.w	#8,d1
 	; TODO: freq
 	;lea	adpcm_freq(pc),a4
-	move.w	#$5354,$10(a3)
+	move.w	#$5354,CHAN_STEP(a3)
 	; TODO: volume
-	move.w	#$0040,$12(a3)
+	move.w	#$0040,CHAN_VOLL(a3)
+	;move.w	#$0040,CHAN_VOLR(a3)
 	; start playback
-	move.w	d0,2(a2)
+	move.w	d0,CTRL_START(a2)
 1:	moveq.l	#$0,d0
 trap2_exit:
 	movem.l	(sp)+,d1-d7/a0-a6
@@ -96,13 +98,12 @@ trap2_remove:
 	moveq.l	#0,d0
 	bra	trap2_exit
 trap2_pause:
-	; TODO: cannot actually pause
+	; TODO: hardware cannot actually pause yet
 	moveq.l	#0,d0
 	bra	trap2_exit
 trap2_stop:
-	lea	($ECC100),a0
 	; stop all channels (also clears pending IRQs)
-	move.w	#$00FF,(a0)
+	move.w	#$00FF,(MIDIORI_CTRL+CTRL_STOP)
 	moveq.l	#0,d0
 	bra	trap2_exit
 
@@ -110,12 +111,13 @@ trap2_stop:
 remove:
 	moveq.l	#0,d0
 	IRQOFF
-	move.w	#$00FF,($ECC100)
+	move.w	#$00FF,(MIDIORI_CTRL+CTRL_STOP)
 	move.l	(old_irq4),(LEVEL4_VEC*4).w
-	move.w	d0,($ECC184)
 	IRQON
 	; TODO: super hack for PCM format
-	move.w	d0,($ECC016)
+	move.w	d0,(MIDIORI_CHAN+CHAN_FORM)
+	; revert back to Mercury compatibility mode
+	move.w	d0,(MIDIORI_META+META_PCMMODE)
 	lea	(TRAP2_VEC*4).w,a1
 	move.l	(a1),a0
 	move.l	(old_trap2),(a1)
@@ -126,22 +128,22 @@ remove:
 
 irq4_handler:
 	movem.l	d0-d7/a0-a6,-(sp)
-	lea	($ECC000),a0
-	move.l	a0,a1
+	lea	(MIDIORI_BASE),a1
+	lea	CTRL_REGS(a1),a0
 	moveq.l	#0,d3
 	moveq.l	#1,d4
 	; TODO: would be nice to do without masking IRQs for this long
 	move.w	sr,d2
 	ori.w	#$0700,sr
 	; get pending mask, ACK IRQ
-	move.w	$106(a0),d1
+	move.w	CTRL_IACK(a0),d1
 	bra	3f
 1:	; repeat length 0 automatically stops the channel
-	move.w	d4,$104(a0)
+	move.w	d4,CTRL_DMAINH(a0)
 	; TODO: loop
-	move.l	d3,$4(a1)
-	move.w	d3,$104(a0)
-2:	lea	$20(a1),a1
+	move.l	d3,CHAN_LEN(a1)
+	move.w	d3,CTRL_DMAINH(a0)
+2:	lea	CHAN_REGS_SIZE(a1),a1
 3:	lsr.w	#1,d1
 	bcs	1b
 	beq	4f
@@ -325,11 +327,11 @@ install:
 	IRQOFF
 	move.l	(a0),old_irq4
 	move.l	#irq4_handler,(a0)
-	move.w	#1,($ECC184)
-	move.w	#$00FF,($ECC100)
+	move.w	#1,(MIDIORI_META+META_PCMMODE)
+	move.w	#$00FF,(MIDIORI_CTRL+CTRL_STOP)
 	IRQON
 	; TODO: super hack for PCM format
-	move.w	#$0003,($ECC016)
+	move.w	#$0003,(MIDIORI_CHAN+CHAN_FORM)
 
 	rts
 
