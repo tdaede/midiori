@@ -108,11 +108,14 @@ trap2_stop:
 
 	; TODO: everyone seems to do this, but it's a giant use-after-free???
 remove:
+	moveq.l	#0,d0
 	IRQOFF
 	move.w	#$00FF,($ECC100)
 	move.l	(old_irq4),(LEVEL4_VEC*4).w
-	move.w	#0,($ECC184)
+	move.w	d0,($ECC184)
 	IRQON
+	; TODO: super hack for PCM format
+	move.w	d0,($ECC016)
 	lea	(TRAP2_VEC*4).w,a1
 	move.l	(a1),a0
 	move.l	(old_trap2),(a1)
@@ -122,6 +125,7 @@ remove:
 	rts
 
 irq4_handler:
+	movem.l	d0-d7/a0-a6,-(sp)
 	lea	($ECC000),a0
 	move.l	a0,a1
 	moveq.l	#0,d3
@@ -142,7 +146,8 @@ irq4_handler:
 	bcs	1b
 	beq	4f
 	bra	2b
-4:	rte
+4:	movem.l	(sp)+,d0-d7/a0-a6
+	rte
 
 old_trap2:
 	ds.l	1
