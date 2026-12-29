@@ -18,18 +18,94 @@ text_start:
 	; PCM8 detection string
 	dc.b	'PCM8/xxx'
 trap2_handler:
+	movem.l	d1-d7/a0-a6,-(sp)
+	move.w	d0,d6
+	cmp.w	#$0100,d0
+	bhs	hicmd
+	and.w	#$00F0,d0
+	cmp.w	#$0000,d0
+	bne	trap2_err
+	; standard note playback command
+	and.w	#$000F,d6
+	cmp.w	#$0008,d6
+	bge	trap2_err
+	lea	($ECC100),a2
+	lea	($ECC000),a3
+	; if it's a length query, don't stop audio
+	tst.l	d2
+	; TODO: implement length query
+	bmi	trap2_err
+	; stop the channel
+	moveq.l	#1,d0
+	lsl.w	d6,d0
+	move.w	d0,(a2)
+	; convert channel count to register bank offset
+	lsl.w	#$5,d6
+	lea	(a3,d6.w),a3
+	; if length was 0, we're done
+	tst.l	d2
+	beq	1f
+	move.l	a1,(a3)
+	move.l	d2,4(a3)
+	; TODO: panning
+	lsr.w	#8,d1
+	; TODO: freq
+	;lea	adpcm_freq(pc),a4
+	move.w	#$5354,$10(a3)
+	; TODO: volume
+	move.w	#$0040,$12(a3)
+	; start playback
+	move.w	d0,2(a2)
+1:	moveq.l	#$0,d0
+trap2_exit:
+	movem.l	(sp)+,d1-d7/a0-a6
+	rte
+hicmd:	; anything >= $0100
 	cmp.w	#-1,d0
-	bne	1f
+	beq	trap2_remove
+	cmp.w	#$0100,d0
+	beq	trap2_stop
+	cmp.w	#$0101,d0
+	beq	trap2_pause
+	cmp.w	#$01FE,d0
+	beq	trap2_lock
+	cmp.w	#$01FF,d0
+	beq	trap2_unlock
+trap2_err:
+	moveq.l	#-1,d0
+	bra	trap2_exit
+trap2_unlock:
+	tst.b	lock_flag
+	seq.b	d0
+	sf.b	lock_flag
+	ext.w	d0
+	ext.l	d0
+	bra	trap2_exit
+trap2_lock:
+	tst.b	lock_flag
+	sne.b	d0
+	st.b	lock_flag
+	ext.w	d0
+	ext.l	d0
+	bra	trap2_exit
+trap2_remove:
+	; cannot remove if locked
+	tst.b	lock_flag
+	bne	trap2_err
 	bsr	remove
 	moveq.l	#0,d0
-trap2_exit:
-	rte
-1:	moveq.l	#-1,d0
 	bra	trap2_exit
-remove_string:
-	dc.b	'PCM8++ for Midiori is no longer resident',CRLF,0
+trap2_pause:
+	; TODO: cannot actually pause
+	moveq.l	#0,d0
+	bra	trap2_exit
+trap2_stop:
+	lea	($ECC100),a0
+	; stop all channels (also clears pending IRQs)
+	move.w	#$00FF,(a0)
+	moveq.l	#0,d0
+	bra	trap2_exit
 
-	.even
 	; TODO: everyone seems to do this, but it's a giant use-after-free???
 remove:
 	IRQOFF
@@ -46,14 +122,39 @@ remove:
 	rts
 
 irq4_handler:
-	tst.w	($ECC106)
-	rte
+	lea	($ECC000),a0
+	move.l	a0,a1
+	moveq.l	#0,d3
+	moveq.l	#1,d4
+	; TODO: would be nice to do without masking IRQs for this long
+	move.w	sr,d2
+	ori.w	#$0700,sr
+	; get pending mask, ACK IRQ
+	move.w	$106(a0),d1
+	bra	3f
+1:	; repeat length 0 automatically stops the channel
+	move.w	d4,$104(a0)
+	; TODO: loop
+	move.l	d3,$4(a1)
+	move.w	d3,$104(a0)
+2:	lea	$20(a1),a1
+3:	lsr.w	#1,d1
+	bcs	1b
+	beq	4f
+	bra	2b
+4:	rte
+
 old_trap2:
 	ds.l	1
 old_irq4:
 	ds.l	1
+lock_flag:
+	dc.b	0
+remove_string:
+	dc.b	'PCM8++ for Midiori is no longer resident',CRLF,0
 resident_end:
 
+	.even
 entry:
 	lea	(stack_start),sp
 	; clear BSS
@@ -109,7 +210,7 @@ attempt_remove:
 	tst.l	d0
 	bmi	4f
 	beq	3f
-	; tell TSR to remove itself (API allows this to fail so we check)
+	; tell TSR to remove itself
 	moveq.l	#-1,d0
 	trap	#$2
 	tst.l	d0
@@ -222,6 +323,9 @@ install:
 	move.w	#1,($ECC184)
 	move.w	#$00FF,($ECC100)
 	IRQON
+	; TODO: super hack for PCM format
+	move.w	#$0003,($ECC016)
+
 	rts
 
 	.bss

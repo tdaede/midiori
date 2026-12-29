@@ -501,7 +501,7 @@ module top(input wire         clk24,
 
   // TODO: this just sends the level 4 autovector because we don't expose VPA.
   // We may as well properly support vectored IRQs.
-  wire [7:0] fetch_irq_vec = 8'h28;
+  wire [7:0] fetch_irq_vec = 8'h1C;
   // active-high flopped copy of iack4_n that we latch when known-stable
   logic iack4_ff;
 

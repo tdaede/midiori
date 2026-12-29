@@ -70,7 +70,7 @@ bssloop:
 	tst.l	d0
 	bne	done ; installation failed
 	; IOCS _B_INTVCS($28, card_handler)
-	moveq.l	#$28,d1
+	moveq.l	#$1C,d1
 	lea	card_handler(pc),a1
 	moveq.l	#$80,d0
 	trap	#$F
