@@ -52,13 +52,14 @@ module sample_fifo
                     .q(cmd_enc24));
 
   // decode the commands for later convenience
+  // CMD_PLAY is ignored but we still need to ACK it
   wire cmd_push24 = cmd_pend24 && cmd_enc24 == `CMD_PUSH;
   wire cmd_stop24 = cmd_pend24 && cmd_enc24 == `CMD_STOP;
   wire cmd_play24 = cmd_pend24 && cmd_enc24 == `CMD_PLAY;
   wire cmd_step24 = cmd_pend24 && cmd_enc24 == `CMD_STEP;
   wire cmd_form24 = cmd_pend24 && cmd_enc24 == `CMD_FORM;
-  wire cmd_voll24  = cmd_pend24 && cmd_enc24 == `CMD_VOLL;
-  wire cmd_volr24  = cmd_pend24 && cmd_enc24 == `CMD_VOLR;
+  wire cmd_voll24 = cmd_pend24 && cmd_enc24 == `CMD_VOLL;
+  wire cmd_volr24 = cmd_pend24 && cmd_enc24 == `CMD_VOLR;
 
   // same note as above but for command channel index
   wire [2:0] cmd_chan24;
@@ -165,8 +166,7 @@ module sample_fifo
                 .q(empty_read));
 
 
-  wire [7:0] chan_stop = cmd_stop24 ? cmd_data[7:0] : '0;
-  wire [7:0] chan_play = cmd_play24 ? cmd_data[7:0] : '0;
+  wire [7:0] chan_stop = cmd_stop24 ? cmd_data24[7:0] : '0;
 
   // stopping a channel immediately drains its FIFO
   assign fifo_clr = chan_stop;
@@ -192,7 +192,7 @@ module sample_fifo
   generate
     for(genvar i = 0; i < 8; i++) begin
       wire [1:0] fmt;
-      wire fmt_en = cmd_form24 && cmd_chan == i;
+      wire fmt_en = cmd_form24 && cmd_chan24 == i;
       dff #(2) fmt_dff(.clk(clk24),
                        .rst_n(rst24_n),
                        .en(fmt_en),
@@ -341,7 +341,8 @@ module sample_fifo
 
   wire [7:0] sam8b = low_sel ? fifo_q[7:0] : fifo_q[15:8];
   wire [7:0] sam8b_sgn = {(fmt_unsigned[slot_chan] ^ sam8b[7]), sam8b[6:0]};
-  wire [15:0] sample_raw = fmt_16bit[slot_chan] ? fifo_q : {sam8b_sgn, 8'h00};
+  wire [15:0] sample_raw = fmt_16bit[slot_chan] ? {fifo_q[13:0], 2'h0} :
+              {sam8b_sgn, 8'h00};
 
   wire sample_capture;
   wire adpcm_done;
@@ -389,7 +390,7 @@ module sample_fifo
                       (cmd_volr24 & host_write_en) |
                       cmd_push24 |
                       cmd_stop24 |
-                      cmd_play24 |
+                      cmd_play24 | // ignored, just ACK it
                       cmd_form24);
 
   wire [15:0] param_writeback;

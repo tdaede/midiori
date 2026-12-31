@@ -25,7 +25,7 @@ trap2_handler:
 	cmp.w	#$0100,d0
 	bhs	hicmd
 	and.w	#$00F0,d0
-	cmp.w	#$0000,d0
+	; TODO: other playback commands
 	bne	trap2_err
 	; standard note playback command
 	and.w	#$000F,d6
@@ -38,17 +38,21 @@ trap2_handler:
 	tst.l	d2
 	; TODO: implement length query
 	bmi	trap2_err
-	; stop the channel
+	; create a channel bitmask
 	moveq.l	#1,d0
 	lsl.w	d6,d0
+	; HACK FOR DEBUG (or leave this in?)
+	and.b	chan_mask(pc),d0
+	beq	chan_done
+	; stop the channel
 	move.w	d0,CTRL_STOP(a2)
+	; if length was 0, we're done
+	tst.l	d2
+	beq	chan_done
 	; convert channel count to register bank offset
 	move.w	d6,d5
 	lsl.w	#CHAN_REGS_SHIFT,d6
 	lea	(a3,d6.w),a3
-	; if length was 0, we're done
-	tst.l	d2
-	beq	chan_done
 	; get channel data pointer
 	add.w	d5,d5
 	add.w	d5,d5
@@ -59,16 +63,20 @@ trap2_handler:
 	; check if we're reading volume from old or new value
 	move.w	d1,d2
 	swap	d1
-	tst.w	d1
+	tst.b	d1
 	bpl	1f
 	; if panning didn't change either, skip
 	tst.b	d2
 	bmi	skip_vol
-	moveq.l	#0,d1
+	; get volume and mask with panning per-channel
+	; TODO: volume is only applied for ADPCM samples. Otherwise, just pan
+	; TODO: panning is global, probably want regs for this
 	move.b	PCM8_VOL(a4),d1
 1:	move.b	d1,PCM8_VOL(a4)
-	add.w	d1,d1
-	move.w	vol_tbl(pc, d1.w),d1
+	add.b	d1,d1
+	and.w	#$001E,d1
+	lea	vol_tbl(pc),a5
+	move.w	(a5,d1.w),d1
 	tst.b	d2
 	bpl	1f
 	move.b	PCM8_PAN(a4),d2
@@ -82,7 +90,7 @@ trap2_handler:
 	sne.b	d3
 	ext.w	d3
 	and.w	d1,d3
-	move.w	d1,CHAN_VOLR(a3)
+	move.w	d3,CHAN_VOLR(a3)
 skip_vol:
 	lsr.w	#8,d2
 	tst.b	d2
@@ -97,11 +105,15 @@ skip_vol:
 	bne	chan_done
 chan_8bit:
 	; 8-bit PCM@15.625KHz
+	; HACK!
+	move.l	#$01000100,CHAN_VOLL(a3)
 	move.w	#$0,CHAN_FORM(a3)
 	move.w	#$5354,CHAN_STEP(a3)
 	bra	chan_start
 chan_16bit:
 	; 16-bit PCM@15.625KHz
+	; HACK!
+	move.l	#$01000100,CHAN_VOLL(a3)
 	move.w	#$1,CHAN_FORM(a3)
 	move.w	#$5354,CHAN_STEP(a3)
 	bra	chan_start
@@ -179,13 +191,12 @@ trap2_remove:
 	bra	trap2_exit
 trap2_pause:
 	; TODO: hardware cannot actually pause yet
-	moveq.l	#0,d0
-	bra	trap2_exit
 trap2_stop:
 	; stop all channels (also clears pending IRQs)
 	move.w	#$00FF,(MIDIORI_CTRL+CTRL_STOP)
 	moveq.l	#0,d0
 	bra	trap2_exit
+
 	; TODO: everyone seems to do this, but it's a giant use-after-free???
 remove:
 	IRQOFF
@@ -203,27 +214,26 @@ remove:
 	rts
 
 irq4_handler:
-	movem.l	d0-d7/a0-a6,-(sp)
-	lea	(MIDIORI_BASE),a1
-	lea	CTRL_REGS(a1),a0
-	moveq.l	#0,d3
-	moveq.l	#1,d4
+	movem.l	d0-d2/a0-a1,-(sp)
+	lea	(MIDIORI_BASE),a0
+	lea	CTRL_REGS(a0),a1
+	moveq.l	#0,d0
+	moveq.l	#1,d1
 	; TODO: would be nice to do without masking IRQs for this long
-	move.w	sr,d2
 	IRQOFF
 	; get pending mask, ACK IRQ
-	move.w	CTRL_IACK(a0),d1
+	move.w	CTRL_IACK(a1),d2
 	bra	3f
-1:	; repeat length 0 automatically stops the channel
-	move.w	d4,CTRL_DMAINH(a0)
-	; TODO: loop
-	move.l	d3,CHAN_LEN(a1)
-	move.w	d3,CTRL_DMAINH(a0)
-2:	lea	CHAN_REGS_SIZE(a1),a1
-3:	lsr.w	#1,d1
+1:	move.w	d1,CTRL_DMAINH(a1)
+	; TODO: other modes
+	; length 0 automatically stops the channel on loop
+	move.l	d0,CHAN_LEN(a0)
+	move.w	d0,CTRL_DMAINH(a1)
+2:	lea	CHAN_REGS_SIZE(a0),a0
+3:	lsr.w	#1,d2
 	bcs	1b
 	bne	2b
-4:	movem.l	(sp)+,d0-d7/a0-a6
+	movem.l	(sp)+,d0-d2/a0-a1
 	rte
 
 PCM8_CHANS:
@@ -237,11 +247,13 @@ chan6:	.dc.l	$00080403
 chan7:	.dc.l	$00080403
 
 old_trap2:
-	ds.l	1
+	dc.l	0
 old_irq4:
-	ds.l	1
+	dc.l	0
 lock_flag:
 	dc.b	0
+chan_mask:
+	dc.b	$FF
 resident_end:
 
 	.even
@@ -323,7 +335,7 @@ usage:
 	rts
 
 usage_msg:
-	dc.b	'TODO',CRLF,0
+	dc.b	'TODO: Usage',CRLF,0
 startup_msg:
 	dc.b	'PCM8++ for Midiori',CRLF,0
 already_resident_msg:
@@ -355,10 +367,19 @@ parse_args:
 	and.b	#$DF,d1
 	cmp.b	#'R',d1
 	beq	set_remove
+	cmp.b	#'M',d1
+	beq	set_mask
 	cmp.b	#'H',d1
 	bne	args_err
 set_help:
 	move.b	#1,help_flag
+	bra	args_ok
+set_mask:
+	move.l	d0,d7
+	bsr	parse_hexbyte
+	bmi	args_err
+2:	move.b	d0,chan_mask
+	move.l	d7,d0
 	bra	args_ok
 set_remove:
 	move.b	#1,remove_flag
@@ -368,6 +389,37 @@ args_done:
 	rts
 args_err:
 	moveq.l	#-1,d0
+	rts
+
+parse_hexbyte:
+	move.w	#$F000,d0
+	moveq.l	#1,d2
+1:	move.b	(a0)+,d1
+	beq	4f
+	cmp.b	#' ',d1
+	beq	4f
+	cmp.b	#'0',d1
+	blo	6f
+	cmp.b	#'9',d1
+	bhi	2f
+	; argument is in [0,9]
+	sub.b	#'0',d1
+	bra	3f
+	; force uppercase
+2:	and.b	#$DF,d1
+	cmp.b	#'A',d1
+	blo	6f
+	cmp.b	#'F',d1
+	bhi	6f
+	sub.b	#('A'-$A),d1
+3:	lsl.w	#4,d0
+	or.b	d1,d0
+	dbf	d2,1b
+	bra	5f
+4:	subq.l	#1,a0
+5:	tst.w	d0
+	rts
+6:	moveq.l	#-1,d0
 	rts
 
 	; d0 < 0 cannot install (N set)

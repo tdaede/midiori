@@ -35,7 +35,7 @@ module adpcm_tb;
     clear = '0;
     tag = '0;
     rst_n = 1'b0;
-    $readmemh("bos.hex", compressed);
+    $readmemh("oki/evange.hex", compressed);
     @(posedge clk);
     @(posedge clk);
     rst_n = 1'b1;

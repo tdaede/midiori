@@ -164,7 +164,7 @@ module adpcm_decoder(input wire clk24,
         tag_ff <= tag;
         count <= '0;
         acc <= '0;
-        code <= nybble[3:0];
+        code <= nybble;
         chan <= chan_idx;
       end
     end

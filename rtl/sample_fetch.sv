@@ -213,12 +213,14 @@ module sample_fetch
         biu_master_req = |critical;
         chan_idx_clr = 1'b1;
         param_idx_clr = 1'b1;
-        fetch_first_clr = 1'b1;
         if(biu_master_ack) begin
           next_fetch_state = SCAN;
         end
       end
       SCAN: begin
+        // Ensure the first indicator doesn't spill into later channels if it
+        // was set but not cleared (which would happen with a 0-length fetch)
+        fetch_first_clr = 1'b1;
         // address of first parameter -> data ready next cycle
         if(fetch_active[chan_idx] && !full[chan_idx]) begin
           next_fetch_state = RD_PARAM;
@@ -233,29 +235,27 @@ module sample_fetch
       end
       RD_PARAM: begin
         param_load = 1'b1;
-        fetch_param_re = 1'b1;
         if(param_idx == 2'h0) begin
-          fetch_param_re = 1'b0;
           fetch_first_set = fetch_new[chan_idx];
           next_fetch_state = FETCH;
         end else begin
           // we need this to end at 0 so don't increment if transitioning
           param_idx_inc = 1'b1;
+          fetch_param_re = 1'b1;
         end
       end
       FETCH: begin
         // clear the new batch indicator as soon as we get a response
         fetch_first_clr = biu_addr_ack;
         // send IRQ if loading from parameter memory
-        if(just_reloaded) begin
-          fetch_irq_set = 1'b1;
-        end
+        fetch_irq_set = just_reloaded;
         if(fetch_done) begin
           // if the length hit 0, we need to loop or terminate
           next_fetch_state = SCAN; // will handle case where FIFO full
           // work copy no longer valid
           fetch_new_set = 1'b1;
-          // if we loaded a 0-length parameter, the channel is disabled
+          // if got here and the new flag is still set, it means we loaded a
+          // 0-length parameter and the channel is disabled
           fetch_active_clr = fetch_new[chan_idx];
         end else if(full[chan_idx]) begin
           // If the channel's FIFO is full, we're done for now and need to
